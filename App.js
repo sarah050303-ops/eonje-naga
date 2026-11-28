@@ -4,6 +4,7 @@ import { useFonts } from 'expo-font';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import HomeScreen from './src/HomeScreen';
 import { FONT_FILES } from './src/AppText';
+import PhoneFrame from './src/PhoneFrame';
 
 // 웹: 브라우저 기본(밝은) 스크롤 바를 어두운 화면에 맞춰요 (11/28 설정 건물 목록 드래그 바)
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -24,7 +25,9 @@ export default function App() {
   if (!fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: '#141414' }} />;
   return (
     <SafeAreaProvider>
-      <HomeScreen />
+      <PhoneFrame>
+        <HomeScreen />
+      </PhoneFrame>
       <StatusBar style="light" />
     </SafeAreaProvider>
   );

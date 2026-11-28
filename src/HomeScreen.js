@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getRoutes, getStops, getBusLocations, getStopArrivals, isDemo } from './api';
 import { DEMO_ROUTE, DEMO_TARGET_ORD, DEMO_ALT_ORD, stops as demoStops, demoCrowdSeed } from './demo';
 import { REFRESH_SEC, ROUTE_NO, SHOW_ESTIMATED, SEC_PER_FLOOR } from './config';
+import { PHONE_MAX_W } from './PhoneFrame';
 import { loadState, saveState } from './storage';
 import { buildUpcomingAll, planFor, clockAfter, mmss, minLabel, estimateRangeLabel, runSecsFor } from './time';
 import DepartureProgressBar, { RUN_RED, BAR_INSET } from './DepartureProgressBar';
@@ -68,9 +69,7 @@ export default function HomeScreen() {
       Animated.spring(sheetY, { toValue: expand ? 0 : ctl.current.range, useNativeDriver: true, damping: 26, stiffness: 240, mass: 0.9 }).start();
     };
     ctl.current.snap = snap;
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 3,
+    const drag = {
       onPanResponderGrant: () => {
         ctl.current.dragging = true;
         ctl.current.start = ctl.current.expanded ? 0 : ctl.current.range;
@@ -88,7 +87,58 @@ export default function HomeScreen() {
         ctl.current.dragging = false;
         snap(ctl.current.expanded);
       },
-    });
+    };
+    return {
+      // 손잡이: 톡 누르거나 끌기
+      grab: PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 3,
+        ...drag,
+      }),
+      // 11/28 웹: 마우스로는 내용을 끌어도 스크롤이 안 돼서, 손가락처럼 '끄는 대로' 움직이게 해요 (사용자: 올리면 올라가고 내리면 내려가게)
+      //   반: 끄는 대로 시트가 오르내려요
+      //   전체: 끄는 대로 내용이 스크롤되고, 맨 위를 지나 더 내리면 시트가 내려가요
+      //   누르기·휠 스크롤은 그대로 (조금 움직인 뒤에만 잡아요)
+      body: PanResponder.create({
+        onMoveShouldSetPanResponderCapture: (_, g) =>
+          Platform.OS === 'web' && Math.abs(g.dy) >= 8 && Math.abs(g.dy) >= Math.abs(g.dx) * 1.5,
+        onPanResponderGrant: () => {
+          ctl.current.dragging = true;
+          ctl.current.start = ctl.current.expanded ? 0 : ctl.current.range;
+          ctl.current.scrollStart = ctl.current.expanded ? ctl.current.scrollY ?? 0 : 0;
+          ctl.current.pull = 0; // 전체일 때 맨 위를 지나 더 끌어내린 만큼
+        },
+        onPanResponderMove: (_, g) => {
+          if (!ctl.current.expanded) {
+            sheetY.setValue(Math.max(0, Math.min(ctl.current.range, ctl.current.start + g.dy)));
+            return;
+          }
+          const y = ctl.current.scrollStart - g.dy;
+          if (y >= 0) {
+            ctl.current.pull = 0;
+            sheetY.setValue(0);
+            sheetScroll.current?.scrollTo({ y, animated: false });
+          } else {
+            ctl.current.pull = -y;
+            sheetScroll.current?.scrollTo({ y: 0, animated: false });
+            sheetY.setValue(Math.min(ctl.current.range, -y));
+          }
+        },
+        onPanResponderRelease: (_, g) => {
+          ctl.current.dragging = false;
+          if (!ctl.current.expanded) {
+            const pos = ctl.current.start + g.dy;
+            return snap(g.vy < -0.4 ? true : g.vy > 0.4 ? false : pos < ctl.current.range / 2);
+          }
+          // 전체: 맨 위를 지나 끌어내렸을 때만 시트를 접을지 정해요 (내용만 스크롤했으면 그대로)
+          if (ctl.current.pull > 0) snap(!(g.vy > 0.4 || ctl.current.pull > ctl.current.range / 3));
+        },
+        onPanResponderTerminate: () => {
+          ctl.current.dragging = false;
+          snap(ctl.current.expanded);
+        },
+      }),
+    };
   });
   // 지도 높이·화면 크기가 정해지면 시트를 제자리에
   useEffect(() => {
@@ -96,7 +146,33 @@ export default function HomeScreen() {
     if (!sheetCtl.current.dragging) sheetY.setValue(sheetCtl.current.expanded ? 0 : sheetRange);
   }, [sheetRange, sheetY]);
   // 반일 때 내용을 위로 스크롤하면 시트가 올라오고, 전체일 때 맨 위에서 아래로 당기면 내려가요
+  // 11/28 웹: 마우스 휠로도 시트가 오르내려요 (사용자: 클릭도 되고 휠도 되게)
+  //   반: 휠을 아래로 굴리면 펼쳐요 / 전체: 내용이 맨 위인데 휠을 위로 더 굴리면 접어요
+  //   스크롤하다 맨 위에 닿은 그 휠로는 안 접혀요 (마지막 스크롤 뒤 0.3초 쉬고 다시 굴려야)
+  const sheetBox = useRef(null);
+  const stateReady = !!state; // 저장된 설정을 불러오기 전엔 로딩 화면이라 시트가 없어요 → 불러온 뒤에 붙여요
+  useEffect(() => {
+    const el = sheetBox.current;
+    if (Platform.OS !== 'web' || !el?.addEventListener) return undefined;
+    let lockUntil = 0;
+    const onWheel = (e) => {
+      const ctl = sheetCtl.current;
+      if (!ctl.expanded) e.preventDefault(); // 반일 땐 내용 대신 시트가 움직여요
+      if (Date.now() < lockUntil || ctl.dragging) return;
+      if (!ctl.expanded && e.deltaY > 4) {
+        lockUntil = Date.now() + 500;
+        ctl.snap?.(true);
+      } else if (ctl.expanded && e.deltaY < -4 && (ctl.scrollY ?? 0) <= 0 && Date.now() - (ctl.scrollAt ?? 0) > 300) {
+        lockUntil = Date.now() + 500;
+        ctl.snap?.(false);
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [stateReady]);
   const onSheetScroll = (e) => {
+    sheetCtl.current.scrollY = e.nativeEvent.contentOffset.y; // 웹 마우스 끌기·휠: 맨 위인지 알려고
+    sheetCtl.current.scrollAt = Date.now();
     if (!sheetCtl.current.expanded && e.nativeEvent.contentOffset.y > 24) sheetCtl.current.snap?.(true);
   };
   const onSheetDragEnd = (e) => {
@@ -809,8 +885,12 @@ export default function HomeScreen() {
         </View>
 
         {/* ── 시트: 손잡이를 밀어 올리면 지도 위로 올라와요 (반 / 전체 두 단계, 아이폰 지도 앱처럼) ── */}
-        <Animated.View style={[styles.sheetArea, { top: sheetTop, height: sheetH, transform: [{ translateY: sheetY }] }]}>
-          <View style={styles.grabZone} {...sheetPan.panHandlers}>
+        <Animated.View
+          style={[styles.sheetArea, { top: sheetTop, height: sheetH, transform: [{ translateY: sheetY }] }]}
+          {...sheetPan.body.panHandlers}
+        >
+          <View ref={sheetBox} style={{ flex: 1 }}>
+          <View style={styles.grabZone} {...sheetPan.grab.panHandlers}>
             <View style={styles.grabber} />
           </View>
           <ScrollView
@@ -1096,6 +1176,7 @@ export default function HomeScreen() {
             <Text style={styles.footer}>{live ? `${REFRESH_SEC}초마다 자동 갱신` : '불러오는 중…'}</Text>
           )}
           </ScrollView>
+          </View>
         </Animated.View>
 
       {classAlert && <ClassEndNotifier cls={classAlert.cls} title={classAlert.title} body={classAlert.body} />}
@@ -1133,7 +1214,11 @@ export default function HomeScreen() {
 
       <Modal visible={!!stopSheet} transparent animationType="fade" onRequestClose={() => setStopSheet(null)}>
         <Pressable style={styles.sheetBack} onPress={() => setStopSheet(null)}>
-          <Pressable style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]} onPress={() => {}}>
+          {/* 웹(노트북)에선 시트도 가운데 휴대폰 폭으로 (PhoneFrame과 같은 폭) */}
+          <Pressable
+            style={[styles.sheet, { paddingBottom: insets.bottom + 16 }, Platform.OS === 'web' && { width: '100%', maxWidth: PHONE_MAX_W, alignSelf: 'center' }]}
+            onPress={() => {}}
+          >
             <Text style={styles.sheetTitle}>{stopSheet?.name}에서 탈 버스</Text>
             <Text style={styles.sheetSub}>같은 11번이라도 방향에 따라 가는 곳이 달라요</Text>
             {stopSheet &&

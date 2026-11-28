@@ -16,6 +16,7 @@ import { CITY_BASEMAP, CITY_BASEMAP_ORIGIN } from './cityBasemap';
 import { BASEMAP } from './basemap';
 import { C } from './theme';
 import { REFRESH_SEC } from './config';
+import PhoneFrame from './PhoneFrame';
 
 const BUS = 26; // 버스 아이콘 크기
 const LINE_W = 6; // 남은 길 선 굵기
@@ -276,6 +277,7 @@ export default function BusTrackModal({ visible, onClose, buses, initialKey, var
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={close}>
+      <PhoneFrame>
       <View style={styles.screen}>
         {/* 지도 */}
         <View
@@ -438,6 +440,7 @@ export default function BusTrackModal({ visible, onClose, buses, initialKey, var
           )}
         </View>
       </View>
+      </PhoneFrame>
     </Modal>
   );
 }

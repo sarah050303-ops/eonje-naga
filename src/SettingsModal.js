@@ -19,6 +19,7 @@ import {
 } from './autoWalkSpeed';
 import { walkLabel, describe } from './walk';
 import { CAMPUS_BUILDINGS, CAMPUS_STOPS } from './campus';
+import PhoneFrame from './PhoneFrame';
 import { C } from './theme';
 
 function Stepper({ value, onChange, min = 0, max = 60, step = 1, format = (v) => `${v}분` }) {
@@ -272,6 +273,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <PhoneFrame>
       <View style={styles.sheet}>
         {mode === 'speed' ? (
           <WalkMeasure
@@ -322,8 +324,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
               </Text>
               {state.useTimetable === false && (
                 <Text style={[styles.small, { color: C.orange }]}>
-                  홈 화면의 시간표 스위치가 꺼져 있어서 수업 카드·강의실 기준·수업 알림이 모두 꺼져 있어요. 시간표는 미리
-                  등록해 둘 수 있어요.
+                  홈 화면의 시간표 스위치가 꺼져 있어서 수업 카드·강의실 기준·수업 알림이 모두 꺼져 있어요.
                 </Text>
               )}
               <TimetableSection
@@ -473,6 +474,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
           </ScrollView>
         )}
       </View>
+      </PhoneFrame>
     </Modal>
   );
 }

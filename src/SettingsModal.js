@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Modal, View, Pressable, ScrollView, StyleSheet, ActivityIndicator, Alert } from 'react-native';
+import { Modal, View, Pressable, ScrollView, StyleSheet, ActivityIndicator, Alert, Platform } from 'react-native';
 import { Text, TextInput } from './AppText';
 import MiniSwitch from './MiniSwitch';
 import * as Location from 'expo-location';
 import TimetableSection from './TimetableSection';
 import WalkMeasure from './WalkMeasure';
 import { ensurePermission, supported as notifySupported } from './notify';
-import { SEC_PER_FLOOR } from './config';
 import { isDemo } from './api';
 import { getElevations } from './elevation';
 import { getWalkSpeedKmh, getStrideM, DEFAULT_STRIDE_M } from './walkSpeed';
@@ -19,6 +18,7 @@ import {
   MIN_SAMPLES,
 } from './autoWalkSpeed';
 import { walkLabel, describe } from './walk';
+import { CAMPUS_BUILDINGS, CAMPUS_STOPS } from './campus';
 import { C } from './theme';
 
 function Stepper({ value, onChange, min = 0, max = 60, step = 1, format = (v) => `${v}분` }) {
@@ -39,7 +39,7 @@ function Stepper({ value, onChange, min = 0, max = 60, step = 1, format = (v) =>
 const signed = (v) => (v > 0 ? `+${v}분` : v < 0 ? `−${-v}분` : '0분');
 
 // 11/28: 건물마다 박스를 다 펼치던 것 → 박스 하나 + 이름을 누르면 건물 목록에서 고르기 (사용자 요청)
-function BuildingRow({ b, est, onChange, onRemove, onCalibrate, open, onToggle, picker }) {
+function BuildingRow({ b, est, onChange, onRemove, onCalibrate, open, onToggle, picker, stops, selStop, onPickStop, adjust, onAdjust }) {
   const [locating, setLocating] = useState(false);
   const hasLoc = Number.isFinite(b.lat);
 
@@ -82,49 +82,42 @@ function BuildingRow({ b, est, onChange, onRemove, onCalibrate, open, onToggle, 
         </Pressable>
       </View>
       {open && picker}
-      <Text style={styles.small}>{describe(est)}</Text>
+      <View style={styles.stopSeg}>
+        {stops.map((s) => {
+          const on = s.id === selStop.id;
+          return (
+            <Pressable key={s.id} onPress={() => onPickStop(s.id)} style={[styles.stopSegBtn, on && styles.stopSegOn]}>
+              <Text style={[styles.stopSegText, on && styles.stopSegTextOn]}>{s.name}까지</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {/* 11/28: 위치 없는 건물의 '위치 미저장 · 직접 입력한 시간' 문구는 뺌 (사용자 요청). 위치가 있으면 거리·언덕은 보여줘요 */}
+      {hasLoc && <Text style={styles.small}>{describe(est)}</Text>}
 
       <View style={styles.bActions}>
         <Pressable style={styles.locBtn} onPress={saveHere} disabled={locating}>
           {locating ? (
             <ActivityIndicator size="small" color={C.blue} />
           ) : (
-            <Text style={styles.locBtnText}>📍 {hasLoc ? '위치 다시 저장' : '지금 위치를 이 건물로'}</Text>
+            // 11/28: 위치가 있든 없든 같은 이름 (지도 건물은 늘 위치가 있어서 '다시 저장'만 보여 헷갈렸어요)
+            <Text style={styles.locBtnText}>📍 지금 위치를 출구로 저장</Text>
           )}
         </Pressable>
         {hasLoc ? (
           <View style={styles.adjust}>
             <Text style={styles.small}>보정</Text>
-            <Stepper
-              value={b.adjustMin ?? 0}
-              min={-10}
-              max={10}
-              format={signed}
-              onChange={(adjustMin) => onChange({ adjustMin })}
-            />
+            <Stepper value={adjust} min={-10} max={10} format={signed} onChange={onAdjust} />
           </View>
         ) : (
           <Stepper value={b.walkMin ?? 5} onChange={(walkMin) => onChange({ walkMin })} />
         )}
       </View>
-      <View style={styles.exitRow}>
-        <Text style={[styles.small, { flex: 1, marginTop: 0 }]}>정류장 쪽 출구가 있는 층</Text>
-        <Stepper
-          value={b.exitFloor ?? 1}
-          min={-2}
-          max={10}
-          format={(v) => (v > 0 ? `${v}층` : `B${1 - v}`)}
-          onChange={(exitFloor) => onChange({ exitFloor })}
-        />
-      </View>
-      <Pressable style={styles.calibBtn} onPress={onCalibrate}>
-        <Text style={styles.calibText}>🚶 정류장까지 실제로 걸어서 맞추기</Text>
+      {/* 11/28: '정류장 쪽 출구가 있는 층' 삭제 (사용자: 시간표에서 층을 넣으니까). 출구는 1층으로 봐요 → walk.js stairSecs */}
+      {/* 11/28: '걸으면서 내 속도 재기'와 같은 채운 버튼 모양 (사용자 요청) */}
+      <Pressable style={styles.btn} onPress={onCalibrate}>
+        <Text style={styles.btnText}>🚶 정류장까지 실제로 걸어서 맞추기</Text>
       </Pressable>
-      {hasLoc && (
-        <Pressable onPress={() => onChange({ lat: undefined, lng: undefined, elev: undefined })} hitSlop={6}>
-          <Text style={styles.clear}>위치 지우고 직접 입력하기</Text>
-        </Pressable>
-      )}
     </View>
   );
 }
@@ -215,12 +208,56 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
     state.buildings.find((b) => b.id === editId) ??
     state.buildings.find((b) => b.id === state.buildingId) ??
     state.buildings[0];
+  // 고를 수 있는 건물: 내 건물 목록 + 캠퍼스 지도의 나머지 건물(가나다순). 지도 건물은 고르는 순간 내 목록에 넣어요
+  // (11/28: 내 목록은 기본 몇 개 + 지도에서 눌러 본 건물뿐이라 '모든 건물이 다 안 들어왔다'는 지적)
+  const campusRest = CAMPUS_BUILDINGS.filter((c) => !state.buildings.some((b) => b.name === c.name))
+    .map((c) => ({ id: `map-${c.name}`, name: c.name, lat: c.lat, lng: c.lng, fromMap: true }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  const pickBuilding = (b) => {
+    setListOpen(false);
+    setEditId(b.id);
+    if (!b.fromMap) return;
+    const nb = { id: b.id, name: b.name, lat: b.lat, lng: b.lng };
+    update((prev) => ({ buildings: [...prev.buildings, nb] }));
+    getElevations([nb])
+      .then(([elev]) => update((prev) => ({ buildings: prev.buildings.map((x) => (x.id === nb.id ? { ...x, elev } : x)) })))
+      .catch(() => {}); // 실패하면 평지로 계산
+  };
   const mode = picking;
+
+  // ── 어느 정류장까지 걷는 시간인지 (11/28: 캠퍼스 정류장이 두 개인데 고르는 게 없다는 지적) ──
+  // 고도: 홈에서 이미 받은 값(내 정류장·비교 정류장)을 쓰고, 없으면 설정을 열 때 한 번 받아요
+  const [stopId, setStopId] = useState(null);
+  const [stopElev, setStopElev] = useState({});
+  useEffect(() => {
+    if (!visible || Object.keys(stopElev).length) return;
+    getElevations(CAMPUS_STOPS)
+      .then((es) => setStopElev(Object.fromEntries(CAMPUS_STOPS.map((s, i) => [s.id, es[i]]))))
+      .catch(() => {}); // 실패하면 홈에서 받은 고도만, 그것도 없으면 평지로 계산
+  }, [visible, stopElev]);
+  const stops = CAMPUS_STOPS.map((s) => {
+    const known = [state.stop, state.altStop].find((x) => x?.id === s.id && Number.isFinite(x.elev));
+    return { ...s, elev: known?.elev ?? stopElev[s.id] };
+  });
+  const selStop = stops.find((s) => s.id === (stopId ?? state.stop?.id)) ?? stops[0];
+  const adjustOf = (b) => b.adjustByStop?.[selStop.id] ?? b.adjustMin ?? 0;
+  const setAdjust = (b, min) => setBuilding(b.id, { adjustByStop: { ...(b.adjustByStop ?? {}), [selStop.id]: min } });
 
   const setBuilding = (id, patch) =>
     update({ buildings: state.buildings.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
 
   const removeBuilding = (id) => {
+    // 시간표에서 쓰는 건물을 지우면 수업이 '건물 삭제됨'이 돼서 막아요
+    const used = (state.classes ?? []).filter((c) => c.buildingId === id);
+    if (used.length) {
+      const title = '시간표에서 쓰는 건물이에요';
+      const msg = `${used.map((c) => c.name).join(', ')} 수업을 먼저 지워 주세요.`;
+      // 웹에선 RN Alert가 안 떠서 브라우저 알림창으로
+      if (Platform.OS === 'web') window.alert(`${title}\n${msg}`);
+      else Alert.alert(title, msg);
+      return;
+    }
+    if (editId === id) setEditId(null);
     const buildings = state.buildings.filter((b) => b.id !== id);
     update({ buildings, buildingId: state.buildingId === id ? buildings[0]?.id ?? null : state.buildingId });
   };
@@ -254,11 +291,13 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
           <WalkMeasure
             mode="route"
             building={calibBuilding}
-            stop={state.stop}
-            baseSecs={estimateFor(calibBuilding).baseSecs}
+            stop={selStop}
+            baseSecs={estimateFor(calibBuilding, selStop).baseSecs}
             onCancel={() => setPicking(null)}
             onSaveRoute={(patch) => {
-              setBuilding(calibBuilding.id, patch);
+              // 실제로 걸어서 잰 보정은 그 정류장에만
+              if (patch.adjustMin != null) setAdjust(calibBuilding, patch.adjustMin);
+              else setBuilding(calibBuilding.id, patch);
               setPicking(null);
             }}
           />
@@ -305,8 +344,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
                 <View style={{ flex: 1 }}>
                   <Text style={styles.switchTitle}>수업 끝 알림</Text>
                   <Text style={styles.small}>
-                    수업이 끝나는 시각에 탈 버스와 몇 분 뒤 나가면 되는지 알려줘요. 수업 중에 앱이 꺼져 있으면 버스 정보 없이 오고, 누르면 바로
-                    확인할 수 있어요.
+                    수업이 끝나면 탈 버스와 나갈 시간을 알려줘요.{'\n'}앱이 꺼져 있었다면 알림을 눌러 확인하세요.
                   </Text>
                 </View>
                 <MiniSwitch
@@ -323,16 +361,13 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
               {state.useTimetable === false && (
                 <Text style={styles.small}>홈 화면의 시간표 스위치가 꺼져 있어서 수업 알림도 꺼져 있어요.</Text>
               )}
-              <Text style={[styles.small, { marginTop: 10 }]}>
-                '지금 나가세요' 알림은 홈 화면 다가오는 버스 옆 시계를 누르면 그 버스 기준으로 받을 수 있어요.
-              </Text>
             </View>
 
             <Text style={styles.section}>내 걸음 속도</Text>
             <View style={styles.card}>
               <View style={styles.inline}>
                 <Text style={[styles.small, { flex: 1 }]}>
-                  앱에서 직접 재거나, 건강 앱 → 탐색 → 이동성 → '걷기 속도' 평균값을 넣어 주세요.
+                  앱에서 직접 재거나, 건강 앱 → 탐색 → 이동성 → '걷기 속도'{'\n'}평균값을 넣어 주세요.
                 </Text>
                 <Stepper
                   value={getWalkSpeedKmh(state)}
@@ -364,47 +399,48 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
             <Text style={styles.section}>건물에서 정류장까지 걷는 시간</Text>
             <View style={styles.card}>
               <Text style={styles.small}>
-                건물 출구에서 '지금 위치를 이 건물로'를 누르면 거리·언덕·내 속도로 계산해요. 실제로 걸어보고 차이가
-                나면 '보정'으로 맞춰 주세요. 강의실이 출구보다 위층이면 층마다 {SEC_PER_FLOOR}초(계단)를 더해요.
+                건물 위치·언덕·내 걸음 속도로 자동 계산해요.{'\n'}더 정확하게 하려면 ‘정류장까지 실제로 걸어서 맞추기’로 한 번 재 보세요.
               </Text>
               {editB && (
                 <BuildingRow
                   key={editB.id}
                   b={editB}
-                  est={estimateFor(editB)}
+                  est={estimateFor(editB, selStop)}
+                  stops={stops}
+                  selStop={selStop}
+                  onPickStop={setStopId}
+                  adjust={adjustOf(editB)}
+                  onAdjust={(min) => setAdjust(editB, min)}
                   onChange={(patch) => setBuilding(editB.id, patch)}
-                  onRemove={() => {
-                    removeBuilding(editB.id);
-                    setEditId(null);
-                  }}
-                  onCalibrate={() =>
-                    state.stop
-                      ? setPicking(`calib:${editB.id}`)
-                      : Alert.alert('정류장을 먼저 골라 주세요')
-                  }
+                  onRemove={() => removeBuilding(editB.id)}
+                  onCalibrate={() => setPicking(`calib:${editB.id}`)}
                   open={listOpen}
                   onToggle={() => setListOpen((o) => !o)}
                   picker={
-                    <View style={styles.pickList}>
-                      {state.buildings.map((b) => {
+                    // 11/28: 다 펼치지 않고 5개 정도 높이 안에서 드래그 (사용자 요청)
+                    <ScrollView style={styles.pickList} nestedScrollEnabled showsVerticalScrollIndicator indicatorStyle="white" keyboardShouldPersistTaps="handled">
+                      {[...state.buildings, ...campusRest].map((b) => {
                         const on = b.id === editB.id;
                         return (
                           <Pressable
                             key={b.id}
                             style={[styles.pickItem, on && styles.pickItemOn]}
-                            onPress={() => {
-                              setEditId(b.id);
-                              setListOpen(false);
-                            }}
+                            onPress={() => pickBuilding(b)}
                           >
                             <Text style={[styles.pickName, on && { color: C.blue }]} numberOfLines={1}>
                               {b.name}
                             </Text>
-                            <Text style={styles.pickTime}>{walkLabel(estimateFor(b).secs)}</Text>
+                            <Text style={styles.pickTime}>{walkLabel(estimateFor(b, selStop).secs)}</Text>
+                            {/* 11/28: 목록에서 바로 지우기 (내가 등록한 건물만. 지도 건물은 지우면 아래 '캠퍼스 건물'로 돌아가요) */}
+                            {!b.fromMap && (
+                              <Pressable onPress={() => removeBuilding(b.id)} hitSlop={8} style={styles.pickRemove} accessibilityLabel={`${b.name} 지우기`}>
+                                <Text style={styles.remove}>✕</Text>
+                              </Pressable>
+                            )}
                           </Pressable>
                         );
                       })}
-                    </View>
+                    </ScrollView>
                   }
                 />
               )}
@@ -465,15 +501,32 @@ const styles = StyleSheet.create({
   btnGray: { backgroundColor: C.cardHigh },
   bRow: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.line },
   bTop: { flexDirection: 'row', alignItems: 'center' },
-  bNameBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2, marginRight: 8 },
+  // 11/28: 누르는 버튼이라는 게 보이게 알약 모양 (사용자 요청)
+  bNameBtn: {
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    marginRight: 8,
+    borderRadius: 999,
+    backgroundColor: C.cardHigh,
+  },
   bName: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: C.text },
   chevron: { fontSize: 13, color: C.sub },
-  pickList: { marginTop: 10, backgroundColor: C.cardHigh, borderRadius: 10, overflow: 'hidden' },
+  stopSeg: { flexDirection: 'row', marginTop: 10, padding: 3, borderRadius: 10, backgroundColor: C.bg, gap: 3 },
+  stopSegBtn: { flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: 8 },
+  stopSegOn: { backgroundColor: C.cardHigh },
+  stopSegText: { fontSize: 13, color: C.sub },
+  stopSegTextOn: { color: C.text, fontWeight: '600' },
+  pickList: { marginTop: 10, maxHeight: 236, backgroundColor: C.cardHigh, borderRadius: 10, overflow: 'hidden' }, // 약 5개 + 반 칸(더 있다는 걸 보이게)
   pickItem: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   pickItemOn: { backgroundColor: C.blueSoft },
   pickName: { flex: 1, fontSize: 15, color: C.text },
+  pickRemove: { paddingLeft: 14 },
   pickTime: { fontSize: 14, color: C.sub, fontVariant: ['tabular-nums'], marginLeft: 8 },
-  bTime: { fontSize: 16, fontWeight: '700', color: C.blue, fontVariant: ['tabular-nums'] },
+  bTime: { marginLeft: 'auto', fontSize: 16, fontWeight: '700', color: C.blue, fontVariant: ['tabular-nums'] },
   bActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, gap: 8 },
   locBtn: { backgroundColor: C.blueSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, minHeight: 34, justifyContent: 'center' },
   locBtnText: { color: C.blue, fontWeight: '600', fontSize: 13 },

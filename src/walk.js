@@ -4,10 +4,11 @@
 //   개인화: 내 평지 걸음 속도 ÷ 토블러 평지 속도(5.04km/h) 비율을 곱함
 import { DETOUR_FACTOR, SEC_PER_FLOOR } from './config';
 
-/** 강의실 층 → 건물 출구 층까지 계단 시간. 캠퍼스가 언덕이라 출구가 1층이 아닐 수 있어요. */
+/** 강의실 층 → 건물 출구(1층)까지 계단 시간.
+ * 11/28: 설정의 '출구 층'(exitFloor)을 없애서 출구는 늘 1층으로 봐요. 예전에 저장된 exitFloor는 무시해요 */
 export function stairSecs(building, floor) {
   if (!building || !Number.isFinite(floor)) return 0;
-  const diff = floor - (building.exitFloor ?? 1);
+  const diff = floor - 1;
   return diff >= 0 ? diff * SEC_PER_FLOOR : -diff * SEC_PER_FLOOR * 1.5;
 }
 
@@ -33,7 +34,8 @@ const hasPoint = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng);
  *  climbM > 0 이면 정류장 쪽이 오르막, < 0 이면 내리막
  */
 export function walkEstimate(building, stop, speedKmh) {
-  const adjust = (building.adjustMin ?? 0) * 60;
+  // 보정은 정류장마다 (11/28 adjustByStop). 정류장별 값이 없으면 예전처럼 건물 하나의 adjustMin
+  const adjust = (building.adjustByStop?.[stop?.id] ?? building.adjustMin ?? 0) * 60;
 
   if (!hasPoint(building) || !hasPoint(stop)) {
     return { secs: Math.max(0, (building.walkMin ?? 0) * 60), source: 'manual' };

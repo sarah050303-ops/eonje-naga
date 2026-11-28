@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { View, Pressable, ScrollView, Alert, StyleSheet } from 'react-native';
 import { Text, TextInput } from './AppText';
-import { DAYS, fmtHM, effEnd } from './timetable';
+import { DAYS, fmtHM } from './timetable';
 import { TimeField, TimeWheel, isWeb, snap } from './TimeField';
 import { C } from './theme';
 
@@ -44,6 +44,9 @@ export default function TimetableSection({ classes, buildings, onChange }) {
   const [floor, setFloor] = useState(1);
 
   const sorted = [...classes].sort((a, b) => a.day - b.day || a.start - b.start);
+  // 11/28: 시간표는 '전체 보기'를 눌러야 보여요. 접혀 있으면 하나도 안 보임 (사용자 요청)
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? sorted : [];
 
   const add = () => {
     const s = start;
@@ -59,50 +62,9 @@ export default function TimetableSection({ classes, buildings, onChange }) {
     setWheel(null);
   };
 
-  const setEarly = (id, earlyMin) => onChange(classes.map((x) => (x.id === id ? { ...x, earlyMin } : x)));
-
   return (
     <View>
-      {sorted.length === 0 ? (
-        <Text style={styles.small}>아직 수업이 없어요. 아래에서 추가해 주세요.</Text>
-      ) : (
-        sorted.map((c) => {
-          const b = buildings.find((x) => x.id === c.buildingId);
-          return (
-            <View key={c.id} style={styles.rowWrap}>
-              <View style={styles.rowTop}>
-                <Text style={styles.day}>{DAYS[c.day]}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.name}>{c.name}</Text>
-                  <Text style={styles.small}>
-                    {fmtHM(c.start)}–{fmtHM(c.end)} · {b ? `${b.name} ${floorLabel(c.floor)}` : '건물 삭제됨'}
-                  </Text>
-                </View>
-                <Pressable onPress={() => onChange(classes.filter((x) => x.id !== c.id))} hitSlop={8}>
-                  <Text style={styles.remove}>✕</Text>
-                </Pressable>
-              </View>
-              <View style={styles.earlyRow}>
-                <Text style={[styles.small, { flex: 1 }, c.earlyMin ? styles.earlyOn : null]}>
-                  {c.earlyMin ? `실제로는 ${fmtHM(effEnd(c))}에 끝나요 (${c.earlyMin}분 일찍)` : '보통 시간표대로 끝나요'}
-                </Text>
-                {[0, 15, 30].map((m) => (
-                  <Pressable
-                    key={m}
-                    onPress={() => setEarly(c.id, m)}
-                    style={[styles.earlyChip, (c.earlyMin ?? 0) === m && styles.on]}
-                  >
-                    <Text style={[styles.earlyText, (c.earlyMin ?? 0) === m && styles.onText]}>
-                      {m === 0 ? '정시' : `−${m}분`}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          );
-        })
-      )}
-
+      {/* 11/28: 수업 추가 칸이 위, 시간표(접기·펼치기)는 아래 (사용자 요청) */}
       <View style={styles.form}>
         <Text style={styles.formTitle}>수업 추가</Text>
         <TextInput
@@ -157,7 +119,7 @@ export default function TimetableSection({ classes, buildings, onChange }) {
               key={b.id}
               onPress={() => {
                 setBuildingId(b.id);
-                setFloor(b.exitFloor ?? 1);
+                setFloor(1);
               }}
               style={[styles.bChip, buildingId === b.id && styles.on]}
             >
@@ -181,6 +143,37 @@ export default function TimetableSection({ classes, buildings, onChange }) {
           <Text style={styles.addText}>추가</Text>
         </Pressable>
       </View>
+
+      <View style={styles.list}>
+        {sorted.length === 0 ? (
+          <Text style={styles.small}>아직 수업이 없어요. 위에서 추가해 주세요.</Text>
+        ) : (
+          shown.map((c) => {
+            const b = buildings.find((x) => x.id === c.buildingId);
+            return (
+              <View key={c.id} style={styles.rowWrap}>
+                <View style={styles.rowTop}>
+                  <Text style={styles.day}>{DAYS[c.day]}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.name}>{c.name}</Text>
+                    <Text style={styles.small}>
+                      {fmtHM(c.start)}–{fmtHM(c.end)} · {b ? `${b.name} ${floorLabel(c.floor)}` : '건물 삭제됨'}
+                    </Text>
+                  </View>
+                  <Pressable onPress={() => onChange(classes.filter((x) => x.id !== c.id))} hitSlop={8}>
+                    <Text style={styles.remove}>✕</Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })
+        )}
+        {sorted.length > 0 && (
+          <Pressable onPress={() => setExpanded((e) => !e)} style={styles.toggle} hitSlop={6}>
+            <Text style={styles.toggleText}>{expanded ? '접기 ▴' : `시간표 전체 보기 (${sorted.length}개) ▾`}</Text>
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
@@ -189,14 +182,13 @@ const styles = StyleSheet.create({
   small: { fontSize: 13, color: C.sub, marginTop: 2, lineHeight: 18 },
   rowWrap: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
   rowTop: { flexDirection: 'row', alignItems: 'center' },
-  earlyRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6, paddingLeft: 28 },
-  earlyOn: { color: C.purple, fontWeight: '600' },
-  earlyChip: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, backgroundColor: C.bg },
-  earlyText: { fontSize: 12, color: C.text },
+  toggle: { alignSelf: 'flex-start', paddingVertical: 10 },
+  toggleText: { fontSize: 13, fontWeight: '600', color: C.blue },
   day: { width: 28, fontSize: 15, fontWeight: '700', color: C.purple },
   name: { fontSize: 15, fontWeight: '600', color: C.text },
   remove: { color: C.gray, fontSize: 16, paddingLeft: 10 },
-  form: { marginTop: 14, padding: 12, backgroundColor: C.bg, borderRadius: 12, gap: 10 },
+  list: { marginTop: 8 },
+  form: { marginTop: 10, padding: 12, backgroundColor: C.bg, borderRadius: 12, gap: 10 },
   formTitle: { fontSize: 14, fontWeight: '600', color: C.text },
   input: {
     backgroundColor: C.bg,

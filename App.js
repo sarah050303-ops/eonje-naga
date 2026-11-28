@@ -1,9 +1,21 @@
 import { StatusBar } from 'expo-status-bar';
-import { View } from 'react-native';
+import { View, Platform } from 'react-native';
 import { useFonts } from 'expo-font';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import HomeScreen from './src/HomeScreen';
 import { FONT_FILES } from './src/AppText';
+
+// 웹: 브라우저 기본(밝은) 스크롤 바를 어두운 화면에 맞춰요 (11/28 설정 건물 목록 드래그 바)
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  const css = document.createElement('style');
+  css.textContent = `
+    * { scrollbar-width: thin; scrollbar-color: #48484A transparent; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #48484A; border-radius: 3px; }
+  `;
+  document.head.appendChild(css);
+}
 
 export default function App() {
   // 앱 글꼴(Pretendard)을 먼저 불러와요. 앱 안 파일이라 금방 끝나요.

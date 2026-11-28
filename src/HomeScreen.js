@@ -5,7 +5,7 @@ import MiniSwitch from './MiniSwitch';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getRoutes, getStops, getBusLocations, getStopArrivals, isDemo } from './api';
 import { DEMO_ROUTE, DEMO_TARGET_ORD, DEMO_ALT_ORD, stops as demoStops, demoCrowdSeed } from './demo';
-import { REFRESH_SEC, ROUTE_NO, SHOW_ESTIMATED } from './config';
+import { REFRESH_SEC, ROUTE_NO, SHOW_ESTIMATED, SEC_PER_FLOOR } from './config';
 import { loadState, saveState } from './storage';
 import { buildUpcomingAll, planFor, clockAfter, mmss, minLabel, estimateRangeLabel, runSecsFor } from './time';
 import DepartureProgressBar, { RUN_RED, BAR_INSET } from './DepartureProgressBar';
@@ -174,9 +174,10 @@ export default function HomeScreen() {
     });
   }, []);
 
+  // patch는 객체, 또는 최신 상태를 받아 객체를 돌려주는 함수 (비동기로 늦게 채우는 값이 예전 상태로 덮어쓰지 않게)
   const update = useCallback((patch) => {
     setState((prev) => {
-      const next = { ...prev, ...patch };
+      const next = { ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) };
       saveState(next);
       return next;
     });
@@ -417,7 +418,7 @@ export default function HomeScreen() {
   if (ctx && !ctxBuilding) ctx = null;
 
   const building = ctx ? ctxBuilding : state.buildings.find((b) => b.id === state.buildingId) ?? state.buildings[0];
-  const floor = ctx ? ctx.cls.floor : state.floor ?? building?.exitFloor ?? 1;
+  const floor = ctx ? ctx.cls.floor : state.floor ?? 1;
   const stairs = stairSecs(building, floor);
   const alt = state.altStop;
   const walkSecs = building ? estimateFor(building).secs + stairs : 0;
@@ -568,7 +569,7 @@ export default function HomeScreen() {
       update({
         buildings: state.buildings.map((b) => (b.id === existing.id ? filled : b)),
         buildingId: existing.id,
-        floor: existing.exitFloor ?? 1,
+        floor: 1,
       });
       if (!hasPt(existing)) fillElevation(existing.id, p);
     } else {
@@ -826,9 +827,12 @@ export default function HomeScreen() {
           {/* 층 선택: 지도 칩을 누르면 펼쳐져요 (수업 중엔 강의실 층을 써서 숨겨요) */}
           {!ctx && floorOpen && (
             <View style={styles.floorRow}>
-              <Text style={styles.floorLabel} numberOfLines={1}>
-                {building ? `${building.name} 몇 층?` : '몇 층에 있어요?'}
-              </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.floorLabel} numberOfLines={1}>
+                  {building ? `${building.name} 몇 층?` : '몇 층에 있어요?'}
+                </Text>
+                <Text style={styles.floorHint}>층마다 {SEC_PER_FLOOR}초(계단)를 더해요.</Text>
+              </View>
               <View style={styles.floorStep}>
                 <Pressable onPress={() => update({ floor: Math.max(-2, floor - 1) })} hitSlop={8} style={styles.floorBtn}>
                   <Text style={styles.floorBtnText}>−</Text>
@@ -863,7 +867,6 @@ export default function HomeScreen() {
               <Text style={styles.classSub}>
                 {ctxBuilding.name} {ctx.cls.floor}층
                 {ctx.phase === 'ongoing' && !ctx.early ? ` · ${mmss(ctx.secsToEnd)} 남음` : ''}
-                {ctx.cls.earlyMin > 0 && !ctx.early ? ` · 시간표보다 ${ctx.cls.earlyMin}분 일찍` : ''}
                 {' · '}
                 <Text style={styles.classIgnore} onPress={() => setIgnoredClass(ctx.cls.id)}>
                   다른 곳에 있어요
@@ -1634,7 +1637,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     marginBottom: 8,
   },
-  floorLabel: { flex: 1, fontSize: 13, color: C.sub },
+  floorLabel: { fontSize: 13, color: C.sub },
+  floorHint: { fontSize: 11, color: C.gray, marginTop: 2 },
   floorStep: { flexDirection: 'row', alignItems: 'center' },
   floorBtn: { width: 28, height: 28, borderRadius: 14, backgroundColor: C.cardHigh, alignItems: 'center', justifyContent: 'center' },
   floorBtnText: { fontSize: 16, color: C.blue, fontWeight: '600' },

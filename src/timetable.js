@@ -16,8 +16,9 @@ export function parseHM(text) {
 
 export const fmtHM = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 
-/** 실제로 끝나는 시각: 시간표보다 일찍 끝나는 수업은 earlyMin만큼 당겨요 */
-export const effEnd = (c) => c.end - (c.earlyMin ?? 0);
+/** 끝나는 시각: 입력한 종료 시간 그대로.
+ * 11/28: '정시/−15분/−30분'(earlyMin) 선택을 없앴어요 (사용자: 시간만 입력하게). 예전에 저장된 earlyMin은 무시해요 */
+export const effEnd = (c) => c.end;
 
 const todayIndex = (d) => (d.getDay() + 6) % 7; // JS 일=0 → 월=0
 const minutesOf = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;

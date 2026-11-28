@@ -39,7 +39,7 @@ function Stepper({ value, onChange, min = 0, max = 60, step = 1, format = (v) =>
 const signed = (v) => (v > 0 ? `+${v}분` : v < 0 ? `−${-v}분` : '0분');
 
 // 11/28: 건물마다 박스를 다 펼치던 것 → 박스 하나 + 이름을 누르면 건물 목록에서 고르기 (사용자 요청)
-function BuildingRow({ b, est, onChange, onRemove, onCalibrate, open, onToggle, picker, stops, selStop, onPickStop, adjust, onAdjust }) {
+function BuildingRow({ b, est, onChange, onCalibrate, open, onToggle, picker, stops, selStop, onPickStop, adjust, onAdjust }) {
   const [locating, setLocating] = useState(false);
   const hasLoc = Number.isFinite(b.lat);
 
@@ -77,9 +77,7 @@ function BuildingRow({ b, est, onChange, onRemove, onCalibrate, open, onToggle, 
           <Text style={styles.chevron}>{open ? '▴' : '▾'}</Text>
         </Pressable>
         <Text style={styles.bTime}>{walkLabel(est.secs)}</Text>
-        <Pressable onPress={onRemove} hitSlop={8} style={{ paddingLeft: 10 }}>
-          <Text style={styles.remove}>✕</Text>
-        </Pressable>
+        {/* 11/28: 이름 줄의 ✕는 뺌. 지우기는 건물 목록의 ✕로 (사용자 요청) */}
       </View>
       {open && picker}
       <View style={styles.stopSeg}>
@@ -412,7 +410,6 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
                   adjust={adjustOf(editB)}
                   onAdjust={(min) => setAdjust(editB, min)}
                   onChange={(patch) => setBuilding(editB.id, patch)}
-                  onRemove={() => removeBuilding(editB.id)}
                   onCalibrate={() => setPicking(`calib:${editB.id}`)}
                   open={listOpen}
                   onToggle={() => setListOpen((o) => !o)}
@@ -460,23 +457,19 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
               </View>
             </View>
 
-            <Text style={styles.section}>데이터</Text>
-            <View style={styles.card}>
-              {isDemo ? (
-                <>
+            {/* 11/28: '데이터(실시간 TAGO)' 칸 뺌 (사용자 요청). 중계 서버 주소가 빠진 데모 모드일 때만 경고 */}
+            {isDemo && (
+              <>
+                <Text style={styles.section}>데이터</Text>
+                <View style={styles.card}>
                   <Text style={[styles.value, { color: C.orange }]}>데모 모드</Text>
                   <Text style={styles.small}>
                     지금은 가짜 버스 데이터예요. 중계 서버 주소(EXPO_PUBLIC_TAGO_PROXY)를 설정하면 실제 천안 버스
                     정보로 바뀌어요.
                   </Text>
-                </>
-              ) : (
-                <>
-                  <Text style={[styles.value, { color: C.green }]}>실시간 (국토교통부 TAGO)</Text>
-                  <Text style={styles.small}>도착 시간은 TAGO 예측값, 그 뒤 버스는 위치 기반 추정이에요.</Text>
-                </>
-              )}
-            </View>
+                </View>
+              </>
+            )}
           </ScrollView>
         )}
       </View>

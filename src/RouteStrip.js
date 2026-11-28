@@ -61,7 +61,23 @@ export default function RouteStrip({ stops, stopOrd, altOrd, locations, dwellFor
     })
     .filter(Boolean);
 
-  const labelW = Math.max(48, step);
+  // 11/28: 긴 정류장 이름은 뜻이 끊기지 않는 곳에서 줄을 바꿔요 (사용자 지정, TAGO 이름 그대로 키)
+  const BREAKS = {
+    '나은필병원(대림한숲아파트)': '나은필병원\n(대림한숲아파트)',
+    방죽안오거리: '방죽안\n오거리',
+    '이안이파트 코아루아파트': '이안이파트\n코아루아파트',
+    '포레나신부 힐스테이트': '포레나신부\n힐스테이트',
+    '힐스테이트 포레나신부': '힐스테이트\n포레나신부',
+    북일고북일여고: '북일고\n북일여고',
+  };
+  // 11/28: 이름이 옆 정류장 이름과 겹치던 것 → 각 이름은 '양옆 정류장과의 중간 지점' 사이 칸 안에서만 (좁으면 줄바꿈)
+  //   (예전엔 칸 너비가 간격보다 넓고, 끝 칸은 화면 안으로 밀리면서 옆 칸을 덮었어요)
+  const GAP = 2;
+  const slot = (x) => {
+    const l = Math.max(0, x - step / 2) + GAP;
+    const r = Math.min(w, x + step / 2) - GAP;
+    return { left: l, width: Math.max(0, r - l) };
+  };
   return (
     <View>
       {far.length > 0 && (
@@ -85,15 +101,14 @@ export default function RouteStrip({ stops, stopOrd, altOrd, locations, dwellFor
               const isTarget = s.ord === stopOrd;
               const isAlt = s.ord === altOrd && altCrowded; // 붐빌 가능성이 있을 때만 강조
               const x = xAt(i);
-              const left = Math.max(0, Math.min(w - labelW, x - labelW / 2));
               return (
                 <View key={s.id + s.ord}>
                   <View style={[styles.dot, isAlt && styles.dotAlt, isTarget && styles.dotTarget, dotPos(x, isTarget)]} />
                   <Text
-                    style={[styles.name, { left, width: labelW }, isAlt && styles.nameAlt, isTarget && styles.nameTarget]}
-                    numberOfLines={isTarget ? 3 : 2}
+                    style={[styles.name, slot(x), isAlt && styles.nameAlt, isTarget && styles.nameTarget]}
+                    numberOfLines={isTarget ? 4 : 3}
                   >
-                    {s.name}
+                    {BREAKS[s.name] ?? s.name}
                     {isTarget ? '\n· 내 정류장' : ''}
                   </Text>
                 </View>
@@ -186,7 +201,7 @@ function BusIcon({ tone }) {
 const styles = StyleSheet.create({
   empty: { color: C.sub, paddingVertical: 12 },
   far: { fontSize: 11, color: C.sub, paddingBottom: 8 },
-  strip: { height: CY + 12 + 40, position: 'relative' }, // 선 + 이름 최대 3줄
+  strip: { height: CY + 12 + 50, position: 'relative' }, // 선 + 이름 최대 4줄(내 정류장: 이름 3줄 + '내 정류장')
   lineLayer: { position: 'absolute', left: 0, top: 0 },
   dot: { position: 'absolute', width: 8, height: 8, borderRadius: 4, backgroundColor: '#555555' },
   dotAlt: { backgroundColor: C.purple },

@@ -1,0 +1,52 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+.env
+
+# local tool settings
+.claude/settings.local.json
+.vercel
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+.vercel
+.env*
+
+# 개인 개발 메모 (계정 이름·내부 주소·서버 경로가 있어서 공개 저장소에서 뺌, 로컬에만 둠)
+PROGRESS.md

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "EXPO_PUBLIC_TAGO_PROXY=/api/tago npx expo export --platform web",
+  "outputDirectory": "dist",
+  "regions": ["icn1"]
+}

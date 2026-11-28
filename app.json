@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "언제 나가",
+    "slug": "bus-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#141414",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "건물 위치를 저장해서 정류장까지 걷는 시간을 계산하는 데 사용해요."
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "걸음 수로 내 걸음 속도와 보폭을 재는 데 사용해요."
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      "expo-font"
+    ]
+  }
+}

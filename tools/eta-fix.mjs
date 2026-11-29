@@ -17,31 +17,98 @@ const pos = csv('campus-pos.csv')
   .map(([d, t, route, vehicle, ord, lat, lng]) => ({ d, t: ts(d, t), route, vehicle, ord: +ord, lat: +lat, lng: +lng }))
   .sort((a, b) => a.t - b.t);
 const arrivals = [];
-const state = new Map();
-for (const p of pos) {
-  const o = ORD[p.route];
-  if (!o) continue;
-  const k = `${p.route}|${p.vehicle}`;
-  let s = state.get(k);
-  if (!s || p.t - s.last > 20 * 60e3 || p.ord < o.dku - 3) s = { dku: false, ent: false };
-  s.last = p.t;
-  state.set(k, s);
-  const nearDku = dist(p, DKU) <= 50 && (p.ord === o.dku || p.ord === o.dku - 1);
-  if (!s.dku && (nearDku || p.ord === o.dku)) {
-    s.dku = true;
-    arrivals.push({ d: p.d, stop: '단국대학교', route: p.route, vehicle: p.vehicle, t: p.t, gps: nearDku });
+// 실제 도착 시각 (11/29부터 '보간'): 위치는 약 27초마다 한 번이라, 기록된 점 하나로 정하면 ±30초 흔들리고
+// 정류장을 그냥 지나간 버스(점이 정류장 앞뒤에만 찍힘)는 아예 못 잡았어요.
+// → 같은 운행의 연속한 두 위치 사이를 직선으로 잇고, 그 선이 정류장 ARR_R 안으로 처음 들어오는 순간을 도착으로 봐요.
+//   안 들어오면 가장 가까이 지나간 순간(ARR_PASS 안일 때만). 두 위치 간격이 MAX_SEG보다 길면(접속 거절로 빈 구간) 안 써요.
+//   방향: 그 정류장 순번 - 1 이상인 구간만 (TAGO 순번은 정류장 앞에서 아직 '앞 정류장'이에요).
+//   단국대입구는 캠퍼스 순환 도로 올라가는 길에도 옆을 지나가서, 순번 조건으로 '나가는 길'만 봐요.
+// ARR_MODE=old 로 실행하면 예전 방식(찍힌 점 하나)으로 계산해요 (비교용)
+const ARR_R = 30, ARR_PASS = 60, MAX_SEG = 90e3;
+if (process.env.ARR_MODE === 'old') {
+  const state = new Map();
+  for (const p of pos) {
+    const o = ORD[p.route];
+    if (!o) continue;
+    const k = `${p.route}|${p.vehicle}`;
+    let s = state.get(k);
+    if (!s || p.t - s.last > 20 * 60e3 || p.ord < o.dku - 3) s = { dku: false, ent: false };
+    s.last = p.t;
+    state.set(k, s);
+    const nearDku = dist(p, DKU) <= 50 && (p.ord === o.dku || p.ord === o.dku - 1);
+    if (!s.dku && (nearDku || p.ord === o.dku)) {
+      s.dku = true;
+      arrivals.push({ d: p.d, stop: '단국대학교', route: p.route, vehicle: p.vehicle, t: p.t, gps: nearDku });
+    }
+    if (s.dku && !s.ent && (p.ord === o.entrance || dist(p, ENT) <= 45)) {
+      s.ent = true;
+      arrivals.push({ d: p.d, stop: '단국대입구', route: p.route, vehicle: p.vehicle, t: p.t, gps: dist(p, ENT) <= 45 });
+    }
   }
-  if (s.dku && !s.ent && (p.ord === o.entrance || dist(p, ENT) <= 45)) {
-    s.ent = true;
-    arrivals.push({ d: p.d, stop: '단국대입구', route: p.route, vehicle: p.vehicle, t: p.t, gps: dist(p, ENT) <= 45 });
+} else {
+  // 운행 단위로 묶기 (같은 버스·노선, 20분 넘게 안 보이면 다음 운행)
+  const trips = [];
+  const open = new Map();
+  for (const p of pos) {
+    if (!ORD[p.route]) continue;
+    const k = `${p.route}|${p.vehicle}`;
+    let tr = open.get(k);
+    if (!tr || p.t - tr.at(-1).t > 20 * 60e3 || p.ord < tr.at(-1).ord - 5) {
+      tr = [];
+      trips.push(tr);
+      open.set(k, tr);
+    }
+    tr.push(p);
+  }
+  // 점 a→b 직선 위에서 정류장 s에 처음 ARR_R 안으로 들어오는 비율(0~1), 없으면 가장 가까운 비율
+  const toXY = (p, s) => {
+    const k = Math.PI / 180;
+    return [(p.lng - s.lng) * k * Math.cos(s.lat * k) * 6371000, (p.lat - s.lat) * k * 6371000];
+  };
+  const crossing = (a, b, s) => {
+    const [ax, ay] = toXY(a, s);
+    const [bx, by] = toXY(b, s);
+    const dx = bx - ax, dy = by - ay;
+    const L2 = dx * dx + dy * dy;
+    const tc = L2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+    const dmin = Math.hypot(ax + dx * tc, ay + dy * tc);
+    if (dmin > ARR_R) return { f: tc, d: dmin, inside: false };
+    // |a + f(b-a)| = R 의 작은 근 (이미 안이면 0)
+    const B = 2 * (ax * dx + ay * dy), C = ax * ax + ay * ay - ARR_R * ARR_R;
+    if (C <= 0) return { f: 0, d: dmin, inside: true };
+    const f = (-B - Math.sqrt(Math.max(0, B * B - 4 * L2 * C))) / (2 * L2);
+    return { f: Math.max(0, Math.min(1, f)), d: dmin, inside: true };
+  };
+  const stopsOf = (route) => [
+    ['단국대학교', DKU, ORD[route].dku],
+    ['단국대입구', ENT, ORD[route].entrance],
+  ];
+  for (const tr of trips) {
+    for (const [name, S, o] of stopsOf(tr[0].route)) {
+      let best = null;
+      for (let i = 0; i + 1 < tr.length; i++) {
+        const a = tr[i], b = tr[i + 1];
+        if (a.ord < o - 1 || b.ord > o + 1 || b.t - a.t > MAX_SEG) continue;
+        const c = crossing(a, b, S);
+        const t = a.t + c.f * (b.t - a.t);
+        if (c.inside) { best = { t, d: c.d, seg: (b.t - a.t) / 1000, inside: true }; break; } // 처음 들어온 순간
+        if (c.d <= ARR_PASS && (!best || c.d < best.d)) best = { t, d: c.d, seg: (b.t - a.t) / 1000, inside: false };
+      }
+      if (best) arrivals.push({ d: new Date(best.t + 9 * 3600e3).toISOString().slice(0, 10), stop: name, route: tr[0].route, vehicle: tr[0].vehicle, t: best.t, gps: best.inside, seg: best.seg });
+    }
   }
 }
-const preds = csv('eta-preds.csv').map(([d, t, stop, route, secs, sa, anchor]) => ({ d, t: ts(d, t), stop, route, secs: +secs, sa: +sa, anchor: ts(d, anchor) }));
+if (process.env.DUMP_ARRIVALS) {
+  // 도착 판정 비교용: 한 줄에 하나씩 JSON
+  for (const a of arrivals) console.log(JSON.stringify({ stop: a.stop, route: a.route, vehicle: a.vehicle, t: a.t, seg: a.seg ?? null }));
+  process.exit(0);
+}
+const preds = csv('eta-preds.csv').map(([d, t, stop, route, secs, sa, anchor, vehicle]) => ({ d, t: ts(d, t), stop, route, secs: +secs, sa: +sa, anchor: ts(d, anchor), vehicle: vehicle || '' }));
 arrivals.sort((a, b) => a.t - b.t);
 // samples: each poll before arrival, nearest-bus prediction. Also attach DKU prediction at same poll (for entrance).
-const predIdx = new Map(); // stop|route|t -> min secs pred
+const predIdx = new Map(); // stop|route|t(|차량) -> 예측. 차량 번호가 없는 옛 기록은 조회마다 가장 가까운 버스 하나
 for (const p of preds) {
-  const k = `${p.stop}|${p.route}|${p.t}`;
+  const k = `${p.stop}|${p.route}|${p.t}|${p.vehicle}`;
   const c = predIdx.get(k);
   if (!c || p.secs < c.secs) predIdx.set(k, p);
 }
@@ -50,7 +117,7 @@ for (const p of preds) {
 {
   const byKey = new Map();
   for (const p of predIdx.values()) {
-    const k = `${p.stop}|${p.route}`;
+    const k = `${p.stop}|${p.route}|${p.vehicle}`;
     if (!byKey.has(k)) byKey.set(k, []);
     byKey.get(k).push(p);
   }
@@ -70,11 +137,19 @@ for (const a of arrivals) {
   prevArr.set(key, a.t);
   for (const p of predIdx.values()) {
     if (p.stop !== a.stop || p.route !== a.route || p.t <= from || p.t > a.t) continue;
+    if (p.vehicle && p.vehicle !== a.vehicle) continue; // 차량 번호가 있으면 같은 버스끼리만
     const lead = (a.t - p.t) / 1000;
     if (lead > 20 * 60) continue;
     const dkuP = a.stop === '단국대입구' ? predIdx.get(`단국대학교|${a.route}|${p.t}`) : null;
     samples.push({ d: a.d, stop: a.stop, route: a.route, lead, shownAt: p.anchor + p.secs * 1000, secs: p.secs, sa: p.sa, poll: p.t, actual: a.t, dkuAt: dkuP ? dkuP.anchor + dkuP.secs * 1000 : null, dkuSecs: dkuP?.secs, gps: a.gps });
   }
+}
+// DAYS=weekday / weekend 로 평일·주말만 볼 수 있어요
+if (process.env.DAYS) {
+  const wk = (s) => { const g = new Date(s.actual + 9 * 3600e3).getUTCDay(); return g === 0 || g === 6; };
+  const keep = samples.filter((s) => (process.env.DAYS === 'weekend' ? wk(s) : !wk(s)));
+  samples.length = 0;
+  samples.push(...keep);
 }
 const med = (xs) => { const s = [...xs].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 const q = (xs, f) => { const s = [...xs].sort((x, y) => x - y); return s[Math.floor(s.length * f)]; };
@@ -147,7 +222,9 @@ if (process.argv[3] === 'safe') {
 if (process.argv[3] === 'jumps') {
   // 화면 숫자가 한 번 바뀔 때 얼마나 크게 바뀌는지 (같은 버스, 도착 15분 전부터)
   // 앱 보정값(config.js ETA_SAFE_SEC)과 같은 값
-  const SAFE = { 단국대학교: { 두정우남행: [90, 340, 450, 430], 두정한성행: [70, 140, 280, 280] }, 단국대입구: { 두정우남행: [190, 290, 530, 520], 두정한성행: [200, 250, 320, 320] } };
+  const SAFE_OLD = { 단국대학교: { 두정우남행: [90, 340, 450, 430], 두정한성행: [70, 140, 280, 280] }, 단국대입구: { 두정우남행: [190, 290, 530, 520], 두정한성행: [200, 250, 320, 320] } };
+  // 11/29 값 (config.js ETA_SAFE_SEC와 같게)
+  const SAFE = { 단국대학교: { 두정우남행: [50, 310, 490, 490], 두정한성행: [50, 150, 290, 290] }, 단국대입구: { 두정우남행: [180, 250, 590, 590], 두정한성행: [160, 250, 380, 380] } };
   const g = (sa) => (sa <= 1 ? 0 : sa <= 3 ? 1 : sa <= 6 ? 2 : 3);
   const byArr = new Map();
   for (const s of samples) {
@@ -166,12 +243,16 @@ if (process.argv[3] === 'jumps') {
   };
   const cut = {
     'TAGO 그대로': () => 0,
-    '앱(안전 보정, 구간)': (s) => SAFE[s.stop][s.route][g(s.sa)],
-    '앱(안전 보정, 매끄럽게)': (s) => smooth(SAFE[s.stop][s.route], s.sa),
+    '앱(11/26 값, 매끄럽게)': (s) => smooth(SAFE_OLD[s.stop][s.route], s.sa),
+    '앱(11/29 값, 매끄럽게)': (s) => smooth(SAFE[s.stop][s.route], s.sa),
   };
   for (const mode of Object.keys(cut)) {
     const early = samples.filter((s) => s.lead < 900).map((s) => (s.shownAt - Math.min(s.secs, cut[mode](s)) * 1000 - s.actual) / 1000);
     console.log(`\n  [${mode}] 버스가 1분+ 일찍 옴 ${((early.filter((x) => x > 60).length / early.length) * 100).toFixed(1)}%, 더 기다림 중앙 ${Math.round(-med(early))}초`);
+    for (const st of ['단국대학교', '단국대입구']) {
+      const e = samples.filter((s) => s.lead < 900 && s.stop === st).map((s) => (s.shownAt - Math.min(s.secs, cut[mode](s)) * 1000 - s.actual) / 1000);
+      console.log(`     ${st}: 1분+ 일찍 옴 ${((e.filter((x) => x > 60).length / e.length) * 100).toFixed(1)}%, 더 기다림 중앙 ${Math.round(-med(e))}초`);
+    }
   }
   for (const mode of Object.keys(cut)) {
     const ups = [], downs = [];

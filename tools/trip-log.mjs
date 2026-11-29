@@ -79,7 +79,7 @@ if (!existsSync(OUT)) {
 }
 const PREDS_OUT = join(dirname(OUT), 'eta-preds.csv');
 const POS_OUT = join(dirname(OUT), 'campus-pos.csv');
-if (!existsSync(PREDS_OUT)) appendFileSync(PREDS_OUT, '﻿date,time,stop,route,secs,stops_away,anchor\n');
+if (!existsSync(PREDS_OUT)) appendFileSync(PREDS_OUT, '﻿date,time,stop,route,secs,stops_away,anchor,vehicle\n'); // vehicle: 11/29부터 (그 전 줄엔 없어요)
 if (!existsSync(POS_OUT)) appendFileSync(POS_OUT, '﻿date,time,route,vehicle,ord,lat,lng\n');
 const ETA_HOURS = [7, 23]; // 이 시간대에만 예측·위치 기록 (밤엔 API 아끼기)
 const predAnchors = new Map(); // 정류장|노선|n정거장전|남은초 -> 처음 본 시각
@@ -175,7 +175,15 @@ while (Date.now() < until.getTime()) {
           const k = `${sid}|${a.routeid}|${a.arrprevstationcnt}|${a.arrtime}`;
           keep.add(k);
           if (!predAnchors.has(k)) predAnchors.set(k, now);
-          lines.push([ymd(now), hms(now), STOP_NAME[sid], ROUTES[a.routeid], a.arrtime, a.arrprevstationcnt, hms(predAnchors.get(k))].join(','));
+          // 11/29: 끝에 차량 번호 추가 → 분석에서 '그 버스의 예측'과 '그 버스의 실제 도착'을 정확히 짝지어요
+          //   (전엔 조회마다 가장 가까운 버스 예측만 써서, 앞 버스가 목록에서 빠지면 뒤 버스 예측과 섞였어요)
+          //   TAGO 도착 정보엔 차량 번호가 없어서, 같은 조회의 위치 정보에서 '정류장 순번 − 남은 정거장 수'에 있는 버스를 찾아요.
+          //   딱 한 대일 때만 적고, 없거나 여러 대면 비워요
+          const rs = routeStops[a.routeid];
+          const stopOrd = sid === DKU ? rs?.dku : rs?.entrance;
+          const cand = stopOrd == null ? [] : [...seen].filter(([, b]) => b.rid === a.routeid && b.ord === stopOrd - Number(a.arrprevstationcnt));
+          const vehicle = cand.length === 1 ? cand[0][0] : '';
+          lines.push([ymd(now), hms(now), STOP_NAME[sid], ROUTES[a.routeid], a.arrtime, a.arrprevstationcnt, hms(predAnchors.get(k)), vehicle].join(','));
         }
         // 11/26 수정: 이번 조회에 없는 값의 기준 시각은 지워요. 앱처럼 '직전 조회와 같은 값'일 때만 이어 써요.
         //   (전엔 몇 시간 뒤 같은 값이 다시 나와도 옛 시각을 써서 anchor 열이 틀렸어요 → 분석은 tools/eta-fix.mjs가 다시 계산)

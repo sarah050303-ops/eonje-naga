@@ -45,6 +45,22 @@ export const etaSafeSec = (stopId, routeId, stopsAway) => {
   const i = SAFE_AT.findIndex((x, k) => sa >= x && sa <= SAFE_AT[k + 1]);
   return Math.round(row[i] + ((row[i + 1] - row[i]) * (sa - SAFE_AT[i])) / (SAFE_AT[i + 1] - SAFE_AT[i]));
 };
+// TAGO 도착 정보가 빼먹은 버스를 버스 위치로 채워 넣을 때의 '안전한' 도착 시간 (초), 내 정류장까지 [1, 2, …, 6]정거장 전
+// (11/29: 놓칠 뻔한 경우의 63%가 TAGO가 더 가까운 버스를 목록에서 빼먹은 경우였어요 — '5분인 줄 알았는데 2분')
+// 값 = 11/23~29 기록에서 그 위치의 버스가 실제로 도착하기까지 걸린 시간 중 빠른 쪽 5% (tools/eta-fix.mjs perstop, 'A 위치')
+//   위치 기록이 캠퍼스 3~4정거장 전까지라 그보다 먼 곳은 정거장당 30~60초씩 보수적으로 더했어요. 노선 전체 위치(route-pos.csv)가 쌓이면 다시 재요
+// 이 정거장 수 안의 버스만 정식 안내(나갈 시간·알림)에 넣고, 더 먼 버스는 예전처럼 흐린 '추정' 칸으로 보여줘요
+export const GPS_SAFE_SEC = {
+  CAB285001478: [20, 110, 160, 190, 220, 270], // 단국대학교
+  CAB285071397: [10, 100, 190, 245, 270, 300], // 단국대입구
+};
+export const gpsSafeSec = (stopId, stopsAway) => {
+  if (!(stopsAway >= 1)) return null;
+  const row = GPS_SAFE_SEC[stopId];
+  if (row) return stopsAway <= row.length ? row[stopsAway - 1] : null;
+  // 캠퍼스 밖 정류장: 기록이 없어서 정거장당 약 55초에서 35초를 뺀 보수적인 값 (6정거장까지만)
+  return stopsAway <= 6 ? Math.max(0, 55 * stopsAway - 35) : null;
+};
 export const TURN_SEC = 180; // 종점에서 반대 방향으로 돌아 나오기까지 쉬는 시간(추정)
 export const DETOUR_FACTOR = 1.3; // 직선거리 대비 실제 걷는 길 비율
 export const SEC_PER_FLOOR = 20; // 계단 한 층 내려가는 시간(복도 포함). 올라갈 땐 1.5배

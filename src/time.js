@@ -1,4 +1,4 @@
-import { SEC_PER_STOP, TURN_SEC, ESTIMATE_LOW, ESTIMATE_HIGH } from './config';
+import { SEC_PER_STOP, TURN_SEC, ESTIMATE_LOW, ESTIMATE_HIGH, gpsSafeSec } from './config';
 
 /**
  * 도착정보 API 결과(가까운 1~2대)에 위치정보로 추정한 뒤차들을 이어 붙여
@@ -6,7 +6,7 @@ import { SEC_PER_STOP, TURN_SEC, ESTIMATE_LOW, ESTIMATE_HIGH } from './config';
  */
 const MATCH_STOPS = 2; // 도착정보의 'n정거장 전'이 실제 위치와 이만큼까지 어긋나도 같은 버스로 봐요
 
-export function buildUpcoming(arrivals, locations, stopOrd) {
+export function buildUpcoming(arrivals, locations, stopOrd, gpsSafe = () => null) {
   // 천안 TAGO 도착정보는 차량번호를 비워 보내고, 'n정거장 전'도 위치정보보다 늦게 바뀌어요.
   // 그래서 가까운 순서로 아직 안 쓴 버스 중 가장 가까운 위치(±2정거장)의 차량을 붙이고, 정거장 수는 실제 위치로 바꿔요.
   const ahead = locations.filter((b) => b.ord <= stopOrd);
@@ -33,13 +33,24 @@ export function buildUpcoming(arrivals, locations, stopOrd) {
         estimated: false,
       };
     });
-  const farthest = list.reduce((m, a) => Math.max(m, a.stopsAway), -1);
-
-  for (const b of ahead) {
-    if (used.has(b.vehicle)) continue; // 도착정보에 이미 있는 버스
+  // 11/29: 도착 정보에 없는 버스도 위치로 넣어요. 예전엔 '도착정보 범위 안인데 안 잡힌 버스는 도착정보를 믿는다'며 뺐는데,
+  //   기록을 보니 TAGO가 더 가까운 버스를 목록에서 빼먹는 경우가 많았어요 (놓칠 뻔한 경우의 63%).
+  //   가까운 버스(gpsSafe가 값을 주는 정거장 수 안)는 '빠르면 이때 온다' 시간으로 정식 안내에 넣고(fromGps), 먼 버스는 흐린 추정.
+  //   단, 짝을 못 찾은 도착 정보가 있으면 같은 버스일 수 있어서(정거장 수가 늦게 바뀌어 ±2를 넘은 경우) 가까운 것부터 한 대씩 짝지어 빼요.
+  const unmatched = list.filter((a) => !a.vehicle).map((a) => a.stopsAway);
+  const leftovers = ahead
+    .filter((b) => !used.has(b.vehicle) && b.ord < stopOrd) // 순번이 내 정류장이면 이미 지나간 버스 (TAGO 순번은 한 정거장 늦게 바뀌어요)
+    .sort((a, b) => b.ord - a.ord);
+  for (const b of leftovers) {
     const stopsAway = stopOrd - b.ord;
-    if (list.length && stopsAway <= farthest) continue; // 도착정보 범위 안인데 안 잡힌 버스는 도착정보를 믿어요
-    list.push({ vehicle: b.vehicle, stopsAway, secs: stopsAway * SEC_PER_STOP, estimated: true });
+    const i = unmatched.findIndex((s) => Math.abs(s - stopsAway) <= 4);
+    if (i >= 0) {
+      unmatched.splice(i, 1); // 짝 못 찾은 도착 정보와 같은 버스로 봐요
+      continue;
+    }
+    const safe = gpsSafe(stopsAway);
+    if (safe != null) list.push({ vehicle: b.vehicle, stopsAway, secs: safe, estimated: false, fromGps: true });
+    else list.push({ vehicle: b.vehicle, stopsAway, secs: stopsAway * SEC_PER_STOP, estimated: true });
   }
   return list.sort((a, b) => a.secs - b.secs);
 }
@@ -64,7 +75,8 @@ export function buildUpcomingAll(variants, stopId, arrivals, locations) {
     const own = buildUpcoming(
       arrivals.filter((a) => a.routeId === v.id),
       locations.filter((b) => b.routeId === v.id),
-      myOrd
+      myOrd,
+      (k) => gpsSafeSec(stopId, k)
     );
     const other = variants.length === 2 ? variants.find((o) => o.id !== v.id) : null;
     // 도착정보에 기점(1~2번째 정류장) 근처 버스가 있는데 위치정보로는 이 노선에 그런 버스가 없으면,

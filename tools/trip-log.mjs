@@ -81,6 +81,8 @@ const PREDS_OUT = join(dirname(OUT), 'eta-preds.csv');
 const POS_OUT = join(dirname(OUT), 'campus-pos.csv');
 if (!existsSync(PREDS_OUT)) appendFileSync(PREDS_OUT, '﻿date,time,stop,route,secs,stops_away,anchor,vehicle\n'); // vehicle: 11/29부터 (그 전 줄엔 없어요)
 if (!existsSync(POS_OUT)) appendFileSync(POS_OUT, '﻿date,time,route,vehicle,ord,lat,lng\n');
+const ROUTE_POS_OUT = join(dirname(OUT), 'route-pos.csv'); // 노선 전체 버스 위치 (11/29부터, 07~23시)
+if (!existsSync(ROUTE_POS_OUT)) appendFileSync(ROUTE_POS_OUT, '﻿date,time,route,vehicle,ord,lat,lng\n');
 const ETA_HOURS = [7, 23]; // 이 시간대에만 예측·위치 기록 (밤엔 API 아끼기)
 const predAnchors = new Map(); // 정류장|노선|n정거장전|남은초 -> 처음 본 시각
 const STOP_NAME = { [DKU]: '단국대학교', [ENTRANCE]: '단국대입구' };
@@ -200,6 +202,11 @@ while (Date.now() < until.getTime()) {
       if (b.ord >= rs.dku - 3 && b.ord <= rs.entrance + 1) pos.push([ymd(now), hms(now), ROUTES[b.rid], v, b.ord, b.lat, b.lng].join(','));
     }
     if (pos.length) appendFileSync(POS_OUT, pos.join('\n') + '\n');
+    // 11/29: 노선 전체 버스 위치도 남겨요 → 나중에 '버스가 지금 여기 있으면 캠퍼스까지 몇 분'을 TAGO 없이 직접 계산(우리만의 예측)
+    //   지금 앱의 '위치 기준' 안전 시간(config.js GPS_SAFE_SEC)도 4정거장보다 먼 곳은 어림값이라 이걸로 다시 재요
+    const all = [];
+    for (const [v, b] of seen) all.push([ymd(now), hms(now), ROUTES[b.rid], v, b.ord, b.lat, b.lng].join(','));
+    if (all.length) appendFileSync(ROUTE_POS_OUT, all.join('\n') + '\n');
     if (predAnchors.size > 5000) predAnchors.clear(); // 오래된 기준값 정리
   }
   if (ok) {

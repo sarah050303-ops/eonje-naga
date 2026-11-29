@@ -219,6 +219,35 @@ if (process.argv[3] === 'safe') {
   }
   process.exit(0);
 }
+if (process.argv[3] === 'perstop') {
+  // 'N정거장 전에 있는 버스'가 실제로 몇 초 뒤 도착하나 (빠른 쪽 5%·10%, 중앙)
+  //   A: 버스 위치 기준 (campus-pos: 정류장 3~4정거장 전까지만 기록돼요) — 앱이 위치로 '정거장 수'를 세는 방식과 같아요
+  //   B: TAGO 'n정거장 전' 기준 (eta-preds, 6정거장 넘게도 있어요)
+  const pq = (xs, f) => { const s = [...xs].sort((a, b) => a - b); return Math.round(s[Math.floor(s.length * f)]); };
+  for (const st of ['단국대학교', '단국대입구']) {
+    console.log(`\n${st}`);
+    const arr = arrivals.filter((a) => a.stop === st);
+    const byK = {};
+    for (const a of arr) {
+      const o = ORD[a.route][st === '단국대학교' ? 'dku' : 'entrance'];
+      for (const p of pos) {
+        if (p.vehicle !== a.vehicle || p.route !== a.route || p.t > a.t || a.t - p.t > 20 * 60e3) continue;
+        const k = o - p.ord;
+        if (k < 1 || k > 6) continue;
+        (byK[k] ??= []).push((a.t - p.t) / 1000);
+      }
+    }
+    for (const k of Object.keys(byK).sort()) {
+      const xs = byK[k];
+      console.log(`  A 위치 ${k}정거장 전 (n=${xs.length}): 빠르면 5% ${pq(xs, 0.05)}초 · 10% ${pq(xs, 0.1)}초 · 중앙 ${pq(xs, 0.5)}초`);
+    }
+    for (let k = 1; k <= 6; k++) {
+      const xs = samples.filter((s) => s.stop === st && s.sa === k).map((s) => s.lead);
+      if (xs.length > 30) console.log(`  B TAGO ${k}정거장 전 (n=${xs.length}): 빠르면 5% ${pq(xs, 0.05)}초 · 10% ${pq(xs, 0.1)}초 · 중앙 ${pq(xs, 0.5)}초`);
+    }
+  }
+  process.exit(0);
+}
 if (process.argv[3] === 'jumps') {
   // 화면 숫자가 한 번 바뀔 때 얼마나 크게 바뀌는지 (같은 버스, 도착 15분 전부터)
   // 앱 보정값(config.js ETA_SAFE_SEC)과 같은 값
@@ -249,6 +278,24 @@ if (process.argv[3] === 'jumps') {
   for (const mode of Object.keys(cut)) {
     const early = samples.filter((s) => s.lead < 900).map((s) => (s.shownAt - Math.min(s.secs, cut[mode](s)) * 1000 - s.actual) / 1000);
     console.log(`\n  [${mode}] 버스가 1분+ 일찍 옴 ${((early.filter((x) => x > 60).length / early.length) * 100).toFixed(1)}%, 더 기다림 중앙 ${Math.round(-med(early))}초`);
+    if (process.env.BREAKDOWN && mode.includes('11/29')) {
+      // 놓칠 뻔한 경우(1분+ 일찍 옴)가 '몇 정거장 전 예측'에서 주로 나오는지, 그때 남은 시간은 얼마였는지
+      const all = samples.filter((s) => s.lead < 900);
+      const bad = all.filter((s) => (s.shownAt - Math.min(s.secs, cut[mode](s)) * 1000 - s.actual) / 1000 > 60);
+      for (const [lo, hi] of [[0, 1], [2, 3], [4, 6], [7, 99]]) {
+        const g = all.filter((s) => s.sa >= lo && s.sa <= hi);
+        const b = bad.filter((s) => s.sa >= lo && s.sa <= hi);
+        console.log(`     ${lo}~${hi}정거장 전: 이 구간 예측 중 ${((b.length / g.length) * 100).toFixed(1)}% · 놓칠 뻔한 경우 전체의 ${((b.length / bad.length) * 100).toFixed(0)}%`);
+      }
+      const near = bad.filter((s) => s.sa <= 6).map((s) => (s.shownAt - Math.min(s.secs, cut[mode](s)) * 1000 - s.actual) / 1000);
+      const nearAll = all.filter((s) => s.sa <= 6).length;
+      for (const m of [1, 2, 3]) console.log(`     6정거장 안 예측에서 ${m}분 넘게 일찍 옴: ${((near.filter((x) => x > m * 60).length / nearAll) * 100).toFixed(1)}%`);
+      for (const [lo, hi] of [[0, 3], [3, 6], [6, 10], [10, 15]]) {
+        const g = all.filter((s) => s.lead >= lo * 60 && s.lead < hi * 60);
+        const b = bad.filter((s) => s.lead >= lo * 60 && s.lead < hi * 60);
+        console.log(`     실제 도착 ${lo}~${hi}분 전 예측: ${((b.length / g.length) * 100).toFixed(1)}% · 전체의 ${((b.length / bad.length) * 100).toFixed(0)}%`);
+      }
+    }
     for (const st of ['단국대학교', '단국대입구']) {
       const e = samples.filter((s) => s.lead < 900 && s.stop === st).map((s) => (s.shownAt - Math.min(s.secs, cut[mode](s)) * 1000 - s.actual) / 1000);
       console.log(`     ${st}: 1분+ 일찍 옴 ${((e.filter((x) => x > 60).length / e.length) * 100).toFixed(1)}%, 더 기다림 중앙 ${Math.round(-med(e))}초`);

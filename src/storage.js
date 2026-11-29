@@ -20,7 +20,9 @@ export const DEFAULT_STATE = {
   stop: null, // { id, name, ord, lat, lng, elev }
   buildings: DEFAULT_BUILDINGS,
   buildingId: 'b1',
-  bufferMin: 1,
+  // 11/29: 1 → 2분. 기록상 버스가 6정거장 안에서 앱 안내보다 1분 넘게 일찍 온 게 2.7%, 2분 넘게는 1.2%
+  bufferMin: 2,
+  bufferVer: 2, // 예전 기본값(1분)을 쓰던 사람도 한 번 2분으로 올렸다는 표시 (loadState 참고)
   walkSpeedKmh: DEFAULT_WALK_SPEED,
   // 평소 걸음으로 걸음 속도 자동 맞추기 (iPhone). 보폭을 잰 뒤부터 실제로 적용돼요. → autoWalkSpeed.js
   walkAuto: { on: true },
@@ -34,7 +36,15 @@ export const DEFAULT_STATE = {
 export async function loadState() {
   try {
     const raw = await AsyncStorage.getItem(KEY);
-    return raw ? { ...DEFAULT_STATE, ...JSON.parse(raw) } : DEFAULT_STATE;
+    if (!raw) return DEFAULT_STATE;
+    const saved = JSON.parse(raw);
+    // 여유 시간 기본값이 1 → 2분으로 바뀌었어요 (11/29). 예전 기본값 1분 그대로인 사람만 한 번 2분으로 올려요.
+    // 그 뒤에 설정에서 직접 1분으로 바꾸면 bufferVer가 남아 있어서 다시 안 올려요.
+    if (saved.bufferVer !== 2) {
+      if (saved.bufferMin == null || saved.bufferMin === 1) saved.bufferMin = 2;
+      saved.bufferVer = 2;
+    }
+    return { ...DEFAULT_STATE, ...saved };
   } catch {
     return DEFAULT_STATE;
   }

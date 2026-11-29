@@ -1106,7 +1106,7 @@ export default function HomeScreen() {
                       <View style={{ flex: 1 }}>
                         <Text style={styles.eta}>{minLabel(b.eta)}</Text>
                         <Text style={styles.busMeta}>
-                          {b.stopsAway}정거장 전{b.estimated ? ' · 추정' : ''}
+                          {b.stopsAway}정거장 전{b.estimated ? ' · 추정' : b.fromGps ? ' · 위치 기준' : ''}
                           {c && <Text style={styles.crowdTag}> · ⚠️ 붐빔 의심 ({mmss(c.dwellSecs)} 정차)</Text>}
                           {st && (
                             <Text style={styles.crowdTag}>

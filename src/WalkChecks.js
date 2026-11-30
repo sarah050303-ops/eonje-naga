@@ -13,6 +13,12 @@ const day = (ms) => {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
+/** 새 기록의 id와 잰 시각 (버튼을 눌러 잰 뒤에 부르는 함수라 화면 그리는 중엔 안 불려요) */
+export const walkCheckStamp = () => {
+  const at = Date.now();
+  return { id: `w${at}`, at };
+};
+
 export default function WalkChecks({ checks, onRemove }) {
   const list = [...(checks ?? [])].reverse();
   const withPred = list.filter((c) => c.predSecs != null);

@@ -15,7 +15,7 @@ import { walkEstimate, walkLabel, stairSecs, distanceM } from './walk';
 import { currentClass, fmtHM, effEnd } from './timetable';
 import { syncClassEndAlerts, updateClassEndAlert, cancelLeave, scheduleBusAlarm, cancelBusAlarm, ensurePermission, supported as notifySupported } from './notify';
 import { permHelp } from './notice';
-import { SCENES as REPLAY_SCENES, startReplay, stopReplay, onReplayChange, replayScene, replayNow, replayWarmup, replayOffsetMs } from './replay';
+import { SCENES as REPLAY_SCENES, replayToken, startReplay, stopReplay, onReplayChange, replayScene, replayNow, replayWarmup, replayOffsetMs } from './replay';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { getWalkSpeedKmh } from './walkSpeed';
 import { useAutoWalkSpeed } from './useAutoWalkSpeed';
@@ -38,11 +38,13 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const [state, setState] = useState(null);
   const [variants, setVariants] = useState([]); // 같은 번호의 노선들: [{ id, no, dest, label, stops, len }]
-  const [live, setLive] = useState(null); // { upcoming, guesses, altUpcoming, locations, fetchedAt }
+  // { upcoming, guesses, altUpcoming, locations, fetchedAt, goodAt, crowdTr, stallTr, key }
+  //   key: 어느 노선·정류장·재생 장면의 정보인지. 정류장을 바꾸면 렌더에서 예전 정보를 안 써요 (liveKeyOf)
+  const [liveData, setLive] = useState(null);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [ignoredClass, setIgnoredClass] = useState(null); // 수업 모드를 잠깐 끈 수업 id
   const [endedNow, setEndedNow] = useState(null); // 오늘 예정보다 일찍 끝난 수업 id
   const [celebrate, setCelebrate] = useState(null); // 꽃가루 효과 key
@@ -210,6 +212,12 @@ export default function HomeScreen() {
   // ── 저장된 설정 불러오기 ──
   useEffect(() => {
     loadState().then((s) => {
+      // 웹 주소에 ?replay=crowd 처럼 붙이면 바로 그 장면을 틀어요
+      const urlScene = Platform.OS === 'web' ? REPLAY_SCENES.find((x) => x.id === new URLSearchParams(window.location.search).get('replay')) : null;
+      if (urlScene && !isDemo) {
+        s = { ...s, ...replayStopPatch(s, [], urlScene) };
+        startReplay(urlScene.id);
+      }
       if (isDemo) {
         const keepElev = (saved, demoStop) => ({ ...demoStop, elev: saved?.id === demoStop.id ? saved.elev : undefined });
         const stop = demoStops.find((x) => x.id === s.stop?.id) ?? demoStops[DEMO_TARGET_ORD - 1];
@@ -309,6 +317,18 @@ export default function HomeScreen() {
           next.length === prev.length && next.every((v, i) => v.id === prev[i].id && v.stops.length === prev[i].stops.length);
         return same ? prev : next;
       });
+      // 예전에 저장한 정류장에 좌표가 없으면 받은 정류장 목록에서 채워 넣기
+      const allStops = list.flatMap((v) => v.stops);
+      commit((prev) => {
+        let next = prev;
+        for (const key of STOP_KEYS) {
+          const st = prev[key];
+          if (!st || Number.isFinite(st.lat)) continue;
+          const found = allStops.find((x) => x.id === st.id);
+          if (found && Number.isFinite(found.lat)) next = { ...next, [key]: { ...st, lat: found.lat, lng: found.lng } };
+        }
+        return next;
+      });
       // 응답이 비어 왔으면 잠시 뒤 다시 받아와요 (예전엔 앱을 다시 열 때까지 그 방향이 사라졌어요)
       if (failed) retry = setTimeout(() => setVariantsTry((n) => n + 1), REFRESH_SEC * 1000);
     })();
@@ -318,16 +338,6 @@ export default function HomeScreen() {
     };
   }, [loaded, state?.route?.id, state?.route?.no, variantsTry]);
 
-  // ── 예전에 저장한 정류장에 좌표가 없으면 채워 넣기 ──
-  useEffect(() => {
-    if (!state) return;
-    for (const key of STOP_KEYS) {
-      const s = state[key];
-      if (!s || Number.isFinite(s.lat)) continue;
-      const found = variants.flatMap((v) => v.stops).find((x) => x.id === s.id);
-      if (found && Number.isFinite(found.lat)) update({ [key]: { ...s, lat: found.lat, lng: found.lng } });
-    }
-  }, [variants, state?.stop?.id, state?.stop?.lat, state?.altStop?.id, state?.altStop?.lat]);
 
   // ── 정류장 고도 (언덕 계산용) ──
   useEffect(() => {
@@ -455,6 +465,10 @@ export default function HomeScreen() {
         locations,
         fetchedAt,
         goodAt: lastGood.current,
+        // 정차·정체 측정은 ref에 쌓고, 화면엔 이번 갱신 시점의 사본을 넘겨요
+        crowdTr: { seen: { ...tracker.current.seen }, history: [...tracker.current.history] },
+        stallTr: { ...stallTracker.current },
+        key: liveKeyOf(state),
       });
       setError('');
     } catch (e) {
@@ -467,19 +481,11 @@ export default function HomeScreen() {
   // ── 기록 재생 (replay.js) ──
   // 재생을 켜거나 끄면 측정·직전 값을 비우고, 재생 시작 전 기록을 정차·정체 측정에 미리 넣은 뒤 바로 다시 불러와요
   const [replayTick, setReplayTick] = useState(0);
-  // 웹 주소에 ?replay=crowd 처럼 붙이면 바로 그 장면을 틀어요
-  const playSceneRef = useRef(null);
-  const urlReplayDone = useRef(false);
-  useEffect(() => {
-    if (urlReplayDone.current || Platform.OS !== 'web' || !state || !variants.length || !playSceneRef.current) return;
-    urlReplayDone.current = true;
-    const id = new URLSearchParams(window.location.search).get('replay');
-    const scene = REPLAY_SCENES.find((s) => s.id === id);
-    if (scene) playSceneRef.current(scene);
-  }, [state, variants]);
   useEffect(() => onReplayChange(() => setReplayTick((n) => n + 1)), []);
+  const variantsReady = variants.length > 0;
   useEffect(() => {
-    if (!replayTick) return;
+    // 주소로 시작한 재생은 노선 목록이 오기 전에 켜져요 → 목록이 온 뒤에 측정을 미리 채워요
+    if (!replayTick || !variantsReady) return;
     tracker.current = createTracker([]);
     stallTracker.current = createStallTracker();
     lastArr.current = {};
@@ -494,12 +500,10 @@ export default function HomeScreen() {
       if (alt) updateTracker(tracker.current, locations, alt, (b) => b.altOrd, at);
       updateStall(stallTracker.current, locations, at);
     }
-    setLive(null);
     refresh();
-  }, [replayTick]);
+  }, [replayTick, variantsReady]);
 
   useEffect(() => {
-    setLive(null);
     refresh();
     const id = setInterval(refresh, REFRESH_SEC * 1000);
     const sub = AppState.addEventListener('change', (s) => s === 'active' && refresh());
@@ -521,6 +525,7 @@ export default function HomeScreen() {
   };
 
   if (!state) return <View style={[styles.screen, styles.center]}><ActivityIndicator /></View>;
+  const live = liveData?.key === liveKeyOf(state) ? liveData : null;
 
   // ── 걷는 시간 ──
   const speedKmh = getWalkSpeedKmh(state);
@@ -600,7 +605,7 @@ export default function HomeScreen() {
       : null;
 
   // ── 혼잡 판단 ──
-  const tr = tracker.current;
+  const tr = live?.crowdTr ?? EMPTY_TRACKER;
   const crowd = summary(tr);
   const gapFor = (routeId) => {
     const v = variants.find((x) => x.id === routeId);
@@ -679,11 +684,9 @@ export default function HomeScreen() {
   const playScene = (scene) => {
     setSettingsOpen(false);
     setPick(null);
-    const entrance = CAMPUS_STOPS.find((x) => x.id === 'CAB285071397');
-    if (state.stop?.id !== entrance.id || state.dir !== scene.dir) pickStopOnMap(entrance, scene.dir);
+    if (state.stop?.id !== ENTRANCE_ID || state.dir !== scene.dir) update(replayStopPatch(state, variants, scene));
     startReplay(scene.id);
   };
-  playSceneRef.current = playScene;
   const pickOnMap = (p) => {
     if (ctx) setIgnoredClass(ctx.cls.id); // 지도에서 고르면 수업 장소 대신 그 건물 기준
     const existing = state.buildings.find((b) => b.name === p.name);
@@ -715,7 +718,7 @@ export default function HomeScreen() {
 
   // ── 정체 감지 ──
   const busAt = (vehicle) => (vehicle ? live?.locations.find((b) => b.vehicle === vehicle) : null);
-  const stallFor = (vehicle) => stallInfo(stallTracker.current, busAt(vehicle), now);
+  const stallFor = (vehicle) => stallInfo(live?.stallTr ?? {}, busAt(vehicle), now);
   const heroStall = stallFor(hero.target?.vehicle);
 
   // ── '지금 끝났어!' ──
@@ -828,7 +831,7 @@ export default function HomeScreen() {
     if (alarms[k]) {
       cancelBusAlarm(k).catch(() => {});
       removeAlarm(k);
-      setToast({ text: `${clockAfter(b.eta, now)} 도착 버스 알림을 껐어요`, id: Date.now() });
+      setToast({ text: `${clockAfter(b.eta, now)} 도착 버스 알림을 껐어요`, id: nextToastId() });
       return;
     }
     if (!(b.plan.leaveSecs > 0)) return; // 이미 나갈 시간이 지난 버스
@@ -836,7 +839,7 @@ export default function HomeScreen() {
     if (notifySupported) {
       const ok = await ensurePermission().catch(() => false);
       if (!ok) {
-        setToast({ text: `알림이 꺼져 있어서 보낼 수 없어요 🔕\n${permHelp('알림')}`, id: Date.now() });
+        setToast({ text: `알림이 꺼져 있어서 보낼 수 없어요 🔕\n${permHelp('알림')}`, id: nextToastId() });
         return;
       }
     }
@@ -844,7 +847,7 @@ export default function HomeScreen() {
       text:
         `${clockAfter(b.plan.leaveSecs, now)}에 '지금 나가세요' 알림을 보낼게요 🔔\n${clockAfter(b.eta, now)} 도착 ${destTag(b) || '버스'}` +
         (notifySupported ? '' : '\n(알림은 아이폰 Expo Go에서만 와요)'),
-      id: Date.now(),
+      id: nextToastId(),
     });
     update({ busAlarms: { ...alarms, [k]: { until: now + (b.eta + 600) * 1000 } } }); // 늦어지는 경우를 생각해 10분 더
   };
@@ -1336,6 +1339,30 @@ const ARRIVE_NEAR_M = 40; // 버스 GPS가 내 정류장 이 안에 들어오면
 /** 버스 구분용 키 (노선 + 차량번호) */
 const STALE_MS = 60000; // 이보다 오래 새 정보를 못 받으면 빨간 글씨로 알려요
 
+const ENTRANCE_ID = 'CAB285071397'; // 단국대입구
+const EMPTY_TRACKER = createTracker([]);
+let toastSeq = 0;
+const nextToastId = () => ++toastSeq;
+/** live 정보가 어느 노선·정류장·재생 장면 것인지 (바뀌면 예전 정보를 화면에 안 써요) */
+const liveKeyOf = (s) => `${s?.route?.id}|${s?.stop?.id}|${s?.altStop?.id}|${replayToken()}`;
+/** 기록 재생 장면용 정류장: 내 정류장 단국대입구, 비교 정류장 단국대학교, 방향은 장면 속 버스 방향 */
+function replayStopPatch(state, variants, scene) {
+  const v = variants.find((x) => x.id === state.route?.id) ?? variants[0];
+  const toStop = (st) => {
+    const ord = v?.stops.find((x) => x.id === st.id)?.ord;
+    return { id: st.id, name: st.name, lat: st.lat, lng: st.lng, ...(ord != null && { ord }) };
+  };
+  const entrance = CAMPUS_STOPS.find((x) => x.id === ENTRANCE_ID);
+  const alt = CAMPUS_STOPS.find((x) => x.id === entrance.altId);
+  return {
+    dir: scene.dir,
+    stop: toStop(entrance),
+    altStop: toStop(alt),
+    // 처음 들어온 사람은 노선이 아직 없어요 → 장면 속 버스 노선으로 (없으면 실시간 갱신이 시작되지 않아요)
+    ...(!state.route && { route: { id: scene.dir, no: ROUTE_NO } }),
+  };
+}
+
 /** 기록 재생 중인 시각: '11/24(월) 17:45:12' */
 function replayClockLabel(ms) {
   const d = new Date(ms);
@@ -1367,7 +1394,7 @@ function EndedCard({ target, next, guess, destTag, stopName, missed, passed, now
   const bus = (b) => (destTag(b) ? `${destTag(b)} 버스` : '버스');
   if (missed?.plan.status === 'run') {
     msg =
-      `${clockAfter(missed.eta, now)}에 오는 ${bus(missed)}는 뛰면 탈 수 있어요! 버스 도착까지 ${minLabel(missed.eta)}.` +
+      `${clockAfter(missed.eta, now)}에 오는 ${bus(missed)}는 서두르면 탈 수 있어요 (내리막·찻길에선 뛰지 마세요). 버스 도착까지 ${minLabel(missed.eta)}.` +
       (target ? ` 못 타면 다음 ${bus(target)}는 ${clockAfter(target.eta, now)} 도착.` : '');
     tone = C.coral;
   } else if (!target) {
@@ -1588,7 +1615,7 @@ function HeroCard({ live, error, hero, next, guess, destTag, now, inClass, fromN
     const info = urgent === lateBus
       ? `${altNote}지금 출발하면 늦어요`
       : running
-      ? `${altNote}걸어서는 늦어요, 뛰면 탈 수 있어요 · ${busName(urgent)}${clockAfter(urgent.eta, now)} 도착` +
+      ? `${altNote}걸어서는 늦어요, 서두르면 탈 수 있어요 · 내리막·찻길에선 뛰지 마세요 · ${busName(urgent)}${clockAfter(urgent.eta, now)} 도착` +
         (target ? ` · 못 타면 다음 버스 ${clockAfter(target.eta, now)} 도착 (${leaveText(target)})` : '')
       : `${altNote}지금 나가면 걸어서 탈 수 있어요 · ${busName(urgent)}${clockAfter(urgent.eta, now)} 도착 · 걸어서 ${walkText}`;
     return (
@@ -1682,7 +1709,7 @@ function HeroCard({ live, error, hero, next, guess, destTag, now, inClass, fromN
 
 function StatusPill({ plan, now }) {
   if (plan.status === 'miss') return <Text style={[styles.pill, { backgroundColor: C.cardHigh, color: C.sub }]}>놓쳐요</Text>;
-  if (plan.status === 'run') return <Text style={[styles.pill, { backgroundColor: C.coralSoft, color: C.coral }]}>뛰면 가능</Text>;
+  if (plan.status === 'run') return <Text style={[styles.pill, { backgroundColor: C.coralSoft, color: C.coral }]}>서두르면 가능</Text>;
   if (plan.status === 'go') {
     const label = plan.leaveSecs > 0 ? `${clockAfter(plan.leaveSecs, now)} 바로 나가기` : '지금 나가기';
     return <Text style={[styles.pill, { backgroundColor: C.orangeSoft, color: C.orange }]}>{label}</Text>;

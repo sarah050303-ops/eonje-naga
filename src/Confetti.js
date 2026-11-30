@@ -1,8 +1,20 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Animated, Easing, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 const COLORS = ['#EF4444', '#F59E0B', '#FACC15', '#22C55E', '#3B82F6', '#A855F7', '#EC4899', '#14B8A6'];
 const PER_SIDE = 38;
+
+// 렌더 중에 Math.random()을 부르면 다시 그릴 때마다 모양이 바뀔 수 있어요(React 규칙) → 시드가 고정된 난수로
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /**
  * 빵빠레(파티 폭죽) 효과: 화면 아래 양쪽 모서리에서 색종이가 '팡!' 하고 대각선으로 터져 나와
@@ -10,18 +22,19 @@ const PER_SIDE = 38;
  */
 export default function Confetti({ onDone }) {
   const { width, height } = useWindowDimensions();
-  const progress = useRef(new Animated.Value(0)).current;
+  const [progress] = useState(() => new Animated.Value(0));
 
   const pieces = useMemo(() => {
     const list = [];
+    const rand = seeded(20261121);
     for (const side of [-1, 1]) {
       // side -1: 왼쪽 아래에서 오른쪽 위로, 1: 오른쪽 아래에서 왼쪽 위로
       for (let i = 0; i < PER_SIDE; i++) {
         const shape = i % 5 === 0 ? 'ribbon' : i % 7 === 0 ? 'dot' : 'paper';
-        const w = shape === 'ribbon' ? 4 : shape === 'dot' ? 7 : 7 + Math.random() * 4;
-        const h = shape === 'ribbon' ? 16 + Math.random() * 10 : shape === 'dot' ? 7 : 11 + Math.random() * 5;
-        const reach = width * (0.25 + Math.random() * 0.6); // 가로로 날아가는 거리
-        const peak = height * (0.45 + Math.random() * 0.4); // 솟는 높이
+        const w = shape === 'ribbon' ? 4 : shape === 'dot' ? 7 : 7 + rand() * 4;
+        const h = shape === 'ribbon' ? 16 + rand() * 10 : shape === 'dot' ? 7 : 11 + rand() * 5;
+        const reach = width * (0.25 + rand() * 0.6); // 가로로 날아가는 거리
+        const peak = height * (0.45 + rand() * 0.4); // 솟는 높이
         list.push({
           key: `${side}-${i}`,
           shape,
@@ -31,11 +44,11 @@ export default function Confetti({ onDone }) {
           startX: side < 0 ? 10 : width - 10 - w,
           dx: -side * reach,
           peak,
-          fall: peak * (0.55 + Math.random() * 0.45),
-          sway: (Math.random() - 0.5) * 70,
-          spin: (Math.random() > 0.5 ? 1 : -1) * (540 + Math.random() * 720),
-          flips: 3 + Math.floor(Math.random() * 4), // 종이가 뒤집히는 횟수
-          delay: Math.random() * 0.06,
+          fall: peak * (0.55 + rand() * 0.45),
+          sway: (rand() - 0.5) * 70,
+          spin: (rand() > 0.5 ? 1 : -1) * (540 + rand() * 720),
+          flips: 3 + Math.floor(rand() * 4), // 종이가 뒤집히는 횟수
+          delay: rand() * 0.06,
         });
       }
     }

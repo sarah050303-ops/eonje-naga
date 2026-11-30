@@ -133,13 +133,18 @@ export function estimateRangeLabel(secs) {
  * earliestSecs초 뒤부터 출발 가능(수업 중이면 수업 끝나는 시각)일 때
  *  - wait: 여유 있음. leaveSecs초 뒤에 출발
  *  - go:   출발 가능해지자마자(지금 또는 수업 끝나자마자) 나가야 탈 수 있음
- *  - run:  걸어서는 못 타지만 뛰면 탈 수 있음 (뛰는 속도 = 걷기의 2배, 최대 2분 단축)
+ *  - run:  걸어서는 못 타지만 서둘러 가면(뛰면) 탈 수 있음
  *  - miss: 못 탐
  */
-export const RUN_MAX_SAVE_SECS = 120;
+// 12/1: '뛰면'으로 줄어드는 시간을 보수적으로 (예전: 걷기의 2배 속도, 최대 2분 → 잰 적 없는 숫자였어요).
+//   캠퍼스는 내리막·횡단보도가 있어서 계속 뛸 수 없고, 사람마다 다르니 '빠르게 걷거나 가볍게 뛰기' 정도만 가정해요:
+//   걷는 시간의 30%까지, 최대 1분. 이건 측정값이 아니라 가정이라 안내를 덜 약속하는 쪽으로 잡았어요.
+//   틀려도 손해는 '뛰었는데 못 탐'이라, 탈 수 있다고 말하는 경우를 줄이는 게 안전해요.
+export const RUN_SAVE_RATIO = 0.3;
+export const RUN_MAX_SAVE_SECS = 60;
 
 export function runSecsFor(walkSecs) {
-  return Math.max(walkSecs / 2, walkSecs - RUN_MAX_SAVE_SECS);
+  return walkSecs - Math.min(walkSecs * RUN_SAVE_RATIO, RUN_MAX_SAVE_SECS);
 }
 
 export function planFor(etaSecs, walkSecs, bufferSecs, earliestSecs = 0) {

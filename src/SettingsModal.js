@@ -6,7 +6,7 @@ import MiniSwitch from './MiniSwitch';
 import * as Location from 'expo-location';
 import TimetableSection from './TimetableSection';
 import WalkMeasure from './WalkMeasure';
-import WalkChecks from './WalkChecks';
+import WalkChecks, { walkCheckStamp } from './WalkChecks';
 import { ensurePermission, supported as notifySupported } from './notify';
 import { isDemo } from './api';
 import { SCENES as REPLAY_SCENES } from './replay';
@@ -298,8 +298,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
               // 걷는 시간 검증 기록: 앱 계산(보정 전 모델)과 그때 화면에 보이던 값(보정 포함)을 실제 시간과 같이 남겨요
               const est = estimateFor(calibBuilding, selStop);
               const rec = {
-                id: `w${Date.now()}`,
-                at: Date.now(),
+                ...walkCheckStamp(), // id, 잰 시각
                 building: calibBuilding.name,
                 stop: selStop.name,
                 predSecs: Number.isFinite(est.baseSecs) ? Math.round(est.baseSecs) : null,
@@ -383,7 +382,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
             <View style={styles.card}>
               <View style={styles.inline}>
                 <Text style={[styles.small, { flex: 1 }]}>
-                  앱에서 직접 재거나, 건강 앱 → 탐색 → 이동성 → '걷기 속도'{'\n'}평균값을 넣어 주세요.
+                  앱에서 직접 재거나, 건강 앱 → 탐색 → 이동성 → ‘걷기 속도’{'\n'}평균값을 넣어 주세요.
                 </Text>
                 <Stepper
                   value={getWalkSpeedKmh(state)}

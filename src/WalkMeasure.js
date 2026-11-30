@@ -48,14 +48,15 @@ const roundHalf = (v) => Math.round(v * 2) / 2;
  */
 export default function WalkMeasure({ mode, building, stop, baseSecs, savedStride, onSaveSpeed, onSaveRoute, onResult, onCancel }) {
   const [status, setStatus] = useState('idle'); // idle | running | done
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [dist, setDist] = useState(0);
   const [steps, setSteps] = useState(0);
   const [result, setResult] = useState(null);
   const [gpsNote, setGpsNote] = useState('');
   const [stepsOn, setStepsOn] = useState(false);
   const [gpsTrusted, setGpsTrusted] = useState(false);
-  const startAt = useRef(0);
+  const startAt = useRef(0); // 콜백에서 쓰는 시작 시각
+  const [startedAt, setStartedAt] = useState(0); // 화면에 보이는 경과 시간용 (렌더 중엔 ref를 안 읽어요)
   const last = useRef(null);
   const speeds = useRef([]);
   const sub = useRef(null);
@@ -181,6 +182,7 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
     speeds.current = [];
     last.current = null;
     startAt.current = Date.now();
+    setStartedAt(startAt.current);
     setNow(Date.now());
     setResult(null);
     running.current = true;
@@ -236,7 +238,7 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
     return ((m / secs) * 3.6).toFixed(1);
   };
 
-  const elapsed = status === 'running' ? (now - startAt.current) / 1000 : result?.secs ?? 0;
+  const elapsed = status === 'running' ? (now - startedAt) / 1000 : result?.secs ?? 0;
 
   // ── 결과 ──
   let summary = null;

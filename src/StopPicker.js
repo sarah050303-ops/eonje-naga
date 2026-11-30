@@ -9,7 +9,6 @@ import { C } from './theme';
 export default function StopPicker({ onPick, onCancel, fixedRoute, title, hint }) {
   const [routes, setRoutes] = useState(fixedRoute ? [fixedRoute] : null);
   const [route, setRoute] = useState(fixedRoute ?? null);
-  const [stops, setStops] = useState(null);
   const [query, setQuery] = useState('단국');
   const [error, setError] = useState('');
 
@@ -24,13 +23,15 @@ export default function StopPicker({ onPick, onCancel, fixedRoute, title, hint }
       .catch((e) => setError(e.message));
   }, []);
 
+  // 받은 정류장 목록에 노선 id를 붙여 두고, 노선이 바뀌면 렌더에서 예전 목록을 안 써요 (effect 안에서 비우지 않게)
+  const [stopsData, setStopsData] = useState(null); // { routeId, list }
   useEffect(() => {
     if (!route) return;
-    setStops(null);
     getStops(route.id)
-      .then(setStops)
+      .then((list) => setStopsData({ routeId: route.id, list }))
       .catch((e) => setError(e.message));
   }, [route]);
+  const stops = route && stopsData?.routeId === route.id ? stopsData.list : null;
 
   const filtered = useMemo(() => {
     if (!stops) return [];

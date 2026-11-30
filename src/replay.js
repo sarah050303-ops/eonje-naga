@@ -12,6 +12,8 @@ const subs = new Set();
 const emit = () => subs.forEach((f) => f(cur));
 
 export const replayActive = () => !!cur;
+/** 지금 재생이 어느 장면·언제 시작한 건지 (화면이 예전 정보를 안 쓰게 구분하는 값). 재생 중이 아니면 '' */
+export const replayToken = () => (cur ? `${cur.scene.id}@${cur.startedAt}` : '');
 export const replayScene = () => cur?.scene ?? null;
 
 /** 지금 재생 중인 기록 속 시각(ms). 재생 중이 아니면 null */

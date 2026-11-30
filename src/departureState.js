@@ -3,7 +3,7 @@ import { runSecsFor } from './time';
 
 // 지금 걸어 나가도 이보다 여유가 많으면 '가만히 서 있음'(idle)
 export const IDLE_SLACK_SEC = 60;
-// 뛰는 시간은 따로 상수를 두지 않고 앱의 기존 기준(time.js runSecsFor: 걷기÷2와 걷기−2분 중 긴 쪽)을 써요.
+// 뛰는 시간은 따로 상수를 두지 않고 앱의 기존 기준(time.js runSecsFor: 걷는 시간의 30%, 최대 1분 단축)을 써요.
 // 그래야 메인 문구('뛰어야 해요')·버스 목록('뛰면 가능')과 캐릭터 상태가 엇갈리지 않아요.
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));

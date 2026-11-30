@@ -2,6 +2,7 @@
 // 키는 앱에 없어요. 우리 중계 서버(api/tago.js, Vercel 서울)를 거쳐 불러요.
 import { TAGO_PROXY_URL, etaSafeSec } from './config';
 import * as demo from './demo';
+import { serveReplay } from './replay';
 
 const FETCH_TIMEOUT_MS = 10000;
 
@@ -9,6 +10,9 @@ export const isDemo = !TAGO_PROXY_URL.trim();
 
 // op 이름은 api/tago.js 의 OPS 와 같아요
 async function call(op, params) {
+  // 기록 재생 중이면 버스 위치·도착 정보는 실제 기록에서 (replay.js)
+  const replayed = serveReplay(op, params);
+  if (replayed) return replayed;
   const qs = Object.entries({ op, ...params })
     .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
     .join('&');
@@ -22,7 +26,8 @@ async function call(op, params) {
     text = await res.text();
   } catch (e) {
     if (e?.name === 'AbortError') throw new Error('응답이 늦어요. 잠시 뒤 다시 시도할게요');
-    throw e;
+    // fetch 자체가 실패 = 인터넷이 끊겼거나 서버에 닿지 못함 ("Failed to fetch" / "Network request failed")
+    throw new Error('인터넷에 연결되어 있지 않아요. 연결되면 바로 다시 불러올게요');
   } finally {
     clearTimeout(timer);
   }
@@ -40,6 +45,8 @@ async function call(op, params) {
 
   const header = json?.response?.header;
   if (header && String(header.resultCode) !== '00') {
+    // TAGO는 접속이 몰리면 "가용한 세션이 존재하지 않습니다 (30/30)"로 거절해요 (보통 25~50초 뒤 회복)
+    if (String(header.resultMsg).includes('세션')) throw new Error('버스 정보 서버(국토교통부)가 붐벼요. 잠시 뒤 다시 불러올게요');
     throw new Error(header.resultMsg || 'API 오류');
   }
   const item = json?.response?.body?.items?.item;

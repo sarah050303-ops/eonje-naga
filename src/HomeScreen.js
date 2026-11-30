@@ -14,6 +14,8 @@ import { getDepartureState } from './departureState';
 import { walkEstimate, walkLabel, stairSecs, distanceM } from './walk';
 import { currentClass, fmtHM, effEnd } from './timetable';
 import { syncClassEndAlerts, updateClassEndAlert, cancelLeave, scheduleBusAlarm, cancelBusAlarm, ensurePermission, supported as notifySupported } from './notify';
+import { permHelp } from './notice';
+import { SCENES as REPLAY_SCENES, startReplay, stopReplay, onReplayChange, replayScene, replayNow, replayWarmup, replayOffsetMs } from './replay';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { getWalkSpeedKmh } from './walkSpeed';
 import { useAutoWalkSpeed } from './useAutoWalkSpeed';
@@ -186,6 +188,7 @@ export default function HomeScreen() {
   const [warnOpen, setWarnOpen] = useState({}); // 경고 상자 펼침 { stall, crowd } (화면 전용)
   const lastLocs = useRef({}); // 노선별 마지막으로 받은 버스 위치 (한쪽만 실패할 때 대신 써요)
   const lastArr = useRef({}); // 정류장별 마지막으로 받은 도착 정보 (TAGO가 잠깐 실패하거나 빈 값을 줄 때 대신 써요)
+  const lastGood = useRef(0); // 모든 요청이 실제로 성공한 마지막 시각 (직전 값으로 메운 건 빼고)
   const busy = useRef(false);
   const tracker = useRef(createTracker());
   const stallTracker = useRef(createStallTracker());
@@ -354,11 +357,18 @@ export default function HomeScreen() {
   }, [state?.route?.id]);
 
   // ── 실시간 정보 ──
+  // 버스 위치에 '어느 방향인지, 그 노선에서 내 정류장·비교 정류장이 몇 번째인지'를 붙여요 (실시간·기록 재생 같이 써요)
+  const tagBus = (v, b) => {
+    const ordIn = (id) => (id ? v.stops.find((s) => s.id === id)?.ord ?? null : null);
+    return { ...b, routeId: v.id, dest: v.dest, lastOrd: v.len, myOrd: ordIn(state?.stop?.id), altOrd: ordIn(state?.altStop?.id) };
+  };
   const refresh = useCallback(async () => {
     if (!state?.route || !state?.stop || !variants.length || busy.current) return;
     busy.current = true;
     const alt = state.altStop;
-    const ordIn = (v, id) => (id ? v.stops.find((s) => s.id === id)?.ord ?? null : null);
+    // 12/1: 요청이 실패해서 직전 값으로 메운 경우를 따로 세요. 전에는 메운 값에도 '방금 갱신'으로 찍혀서
+    //   인터넷이 끊겨도 2분 동안 "3초 전"으로 보였어요 → 진짜로 받은 시각(goodAt)으로 갱신 시각·끊김 경고를 보여요
+    let failed = false;
     // 도착 정보: TAGO는 접속이 몰리면 가끔 "가용한 세션이 존재하지 않습니다"로 거절하거나 빈 값을 줘요
     // (11/23~26 서버 기록: 조회의 약 3~6%, 보통 25~50초 뒤 같은 값으로 돌아옴).
     // 그때 '버스 없음'으로 깜빡이지 않게 직전 값을 최대 ARR_HOLD_MS까지 그대로 써요 — 같은 값이라 카운트다운은 이어져요
@@ -373,6 +383,7 @@ export default function HomeScreen() {
           return prev && Date.now() - prev.at < ARR_HOLD_MS ? prev.list : list;
         })
         .catch(() => {
+          failed = true;
           const prev = lastArr.current[stopId];
           return prev && Date.now() - prev.at < ARR_HOLD_MS ? prev.list : [];
         });
@@ -387,6 +398,7 @@ export default function HomeScreen() {
                 return list;
               })
               .catch((e) => {
+                failed = true;
                 const prev = lastLocs.current[v.id];
                 if (prev && Date.now() - prev.at < 120000) return prev.list;
                 if (variants.length === 1) throw e;
@@ -402,16 +414,7 @@ export default function HomeScreen() {
       ]);
       const fetchedAt = Date.now();
       // 버스마다 어느 방향인지, 그 노선에서 내 정류장·비교 정류장이 몇 번째인지 붙여 둬요
-      const locations = variants.flatMap((v, i) =>
-        locLists[i].map((b) => ({
-          ...b,
-          routeId: v.id,
-          dest: v.dest,
-          lastOrd: v.len,
-          myOrd: ordIn(v, state.stop.id),
-          altOrd: ordIn(v, alt?.id),
-        }))
-      );
+      const locations = variants.flatMap((v, i) => locLists[i].map((b) => tagBus(v, b)));
       if (alt) updateTracker(tracker.current, locations, alt, (b) => b.altOrd, fetchedAt);
       updateStall(stallTracker.current, locations, fetchedAt);
       // 도착 시간 API는 버스가 정류장을 지날 때만 값이 바뀌고 그 사이엔 같은 값이 계속 와요.
@@ -444,12 +447,14 @@ export default function HomeScreen() {
       const upcomingList = anchor(real(mine), 'my');
       const altList = alt ? anchor(real(buildUpcomingAll(variants, alt.id, notPassed(altArrivals, 'altOrd'), locations)), 'alt') : [];
       anchors.current = nextAnchors;
+      if (!failed || !lastGood.current) lastGood.current = fetchedAt;
       setLive({
         upcoming: upcomingList,
         guesses: SHOW_ESTIMATED ? mine.filter((b) => b.estimated) : [],
         altUpcoming: altList,
         locations,
         fetchedAt,
+        goodAt: lastGood.current,
       });
       setError('');
     } catch (e) {
@@ -458,6 +463,40 @@ export default function HomeScreen() {
       busy.current = false;
     }
   }, [state?.route?.id, state?.stop?.id, state?.altStop?.id, variants]);
+
+  // ── 기록 재생 (replay.js) ──
+  // 재생을 켜거나 끄면 측정·직전 값을 비우고, 재생 시작 전 기록을 정차·정체 측정에 미리 넣은 뒤 바로 다시 불러와요
+  const [replayTick, setReplayTick] = useState(0);
+  // 웹 주소에 ?replay=crowd 처럼 붙이면 바로 그 장면을 틀어요
+  const playSceneRef = useRef(null);
+  const urlReplayDone = useRef(false);
+  useEffect(() => {
+    if (urlReplayDone.current || Platform.OS !== 'web' || !state || !variants.length || !playSceneRef.current) return;
+    urlReplayDone.current = true;
+    const id = new URLSearchParams(window.location.search).get('replay');
+    const scene = REPLAY_SCENES.find((s) => s.id === id);
+    if (scene) playSceneRef.current(scene);
+  }, [state, variants]);
+  useEffect(() => onReplayChange(() => setReplayTick((n) => n + 1)), []);
+  useEffect(() => {
+    if (!replayTick) return;
+    tracker.current = createTracker([]);
+    stallTracker.current = createStallTracker();
+    lastArr.current = {};
+    lastLocs.current = {};
+    lastGood.current = 0;
+    anchors.current = new Map();
+    const alt = state?.altStop;
+    const now = Date.now();
+    for (const { ago, lists } of replayWarmup()) {
+      const at = now - ago * 1000;
+      const locations = variants.flatMap((v) => (lists[v.id] ?? []).map((b) => tagBus(v, b)));
+      if (alt) updateTracker(tracker.current, locations, alt, (b) => b.altOrd, at);
+      updateStall(stallTracker.current, locations, at);
+    }
+    setLive(null);
+    refresh();
+  }, [replayTick]);
 
   useEffect(() => {
     setLive(null);
@@ -636,6 +675,15 @@ export default function HomeScreen() {
       ...(!state.route && variants[0] && { route: { id: variants[0].id, no: variants[0].no, label: variants[0].label } }),
     });
   };
+  // 기록 재생 시작. 장면은 모두 단국대입구(내 정류장) 기준이에요 — 앞 정류장 단국대학교에서의 정차를 재야 해서
+  const playScene = (scene) => {
+    setSettingsOpen(false);
+    setPick(null);
+    const entrance = CAMPUS_STOPS.find((x) => x.id === 'CAB285071397');
+    if (state.stop?.id !== entrance.id || state.dir !== scene.dir) pickStopOnMap(entrance, scene.dir);
+    startReplay(scene.id);
+  };
+  playSceneRef.current = playScene;
   const pickOnMap = (p) => {
     if (ctx) setIgnoredClass(ctx.cls.id); // 지도에서 고르면 수업 장소 대신 그 건물 기준
     const existing = state.buildings.find((b) => b.name === p.name);
@@ -775,7 +823,7 @@ export default function HomeScreen() {
       saveState(next);
       return next;
     });
-  const toggleAlarm = (b) => {
+  const toggleAlarm = async (b) => {
     const k = busKey(b);
     if (alarms[k]) {
       cancelBusAlarm(k).catch(() => {});
@@ -784,7 +832,14 @@ export default function HomeScreen() {
       return;
     }
     if (!(b.plan.leaveSecs > 0)) return; // 이미 나갈 시간이 지난 버스
-    ensurePermission().catch(() => {});
+    // 12/1: 알림 권한을 거부했는데도 "알림을 보낼게요"라고 하던 것 → 권한이 없으면 켜지 않고 어디서 허용하는지 알려요
+    if (notifySupported) {
+      const ok = await ensurePermission().catch(() => false);
+      if (!ok) {
+        setToast({ text: `알림이 꺼져 있어서 보낼 수 없어요 🔕\n${permHelp('알림')}`, id: Date.now() });
+        return;
+      }
+    }
     setToast({
       text:
         `${clockAfter(b.plan.leaveSecs, now)}에 '지금 나가세요' 알림을 보낼게요 🔔\n${clockAfter(b.eta, now)} 도착 ${destTag(b) || '버스'}` +
@@ -987,6 +1042,29 @@ export default function HomeScreen() {
             </View>
           ) : state.stop ? (
             <>
+              {replayScene() && (
+                <View style={styles.replayBanner}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.replayTitle}>
+                      ▶ 기록 재생 · {replayClockLabel(replayNow(now))}
+                    </Text>
+                    <Text style={styles.replaySub}>{replayScene().desc} 실제로 기록된 버스 위치와 도착 정보예요.</Text>
+                  </View>
+                  <Pressable onPress={stopReplay} hitSlop={8} style={styles.replayStop}>
+                    <Text style={styles.replayStopText}>끄기</Text>
+                  </Pressable>
+                </View>
+              )}
+              {/* 12/1: 1분 넘게 새 정보를 못 받으면 큰 숫자 위에 바로 경고 (전엔 아래 시트 제목 옆 작은 빨간 글씨뿐이었어요) */}
+              {live?.goodAt && now - live.goodAt > STALE_MS && (
+                <View style={styles.staleBanner}>
+                  <Text style={styles.staleText}>
+                    ⚠ {Math.floor((now - live.goodAt) / 60000)}분째 새 버스 정보를 못 받고 있어요.{' '}
+                    {error || '인터넷 연결을 확인해 주세요.'}
+                    {'\n'}아래 시간은 마지막으로 받은 정보로 계산한 거라 틀릴 수 있어요.
+                  </Text>
+                </View>
+              )}
               <HeroCard live={live} error={error} hero={hero} next={heroSide[0]} guess={hero.isAlt ? null : guess} destTag={destTag} now={now} inClass={earliest > 0} fromName={building?.name} passed={justPassed} />
               {hero.picked && (
                 <Pressable onPress={() => setPick(null)} hitSlop={6}>
@@ -1050,12 +1128,12 @@ export default function HomeScreen() {
           )}
           <View style={styles.titleRow}>
             <Text style={styles.sectionTitle}>다가오는 버스</Text>
-            {live?.fetchedAt ? (
-              <Text style={[styles.updated, now - live.fetchedAt > STALE_MS && { color: C.red }]}>
+            {live?.goodAt ? (
+              <Text style={[styles.updated, now - live.goodAt > STALE_MS && { color: C.red }]}>
                 ↻{' '}
-                {now - live.fetchedAt > STALE_MS
-                  ? `${Math.floor((now - live.fetchedAt) / 60000)}분째 갱신 안 됨`
-                  : `${Math.max(0, Math.round((now - live.fetchedAt) / 1000))}초 전`}
+                {now - live.goodAt > STALE_MS
+                  ? `${Math.floor((now - live.goodAt) / 60000)}분째 갱신 안 됨`
+                  : `${Math.max(0, Math.round((now - live.goodAt) / 1000))}초 전`}
               </Text>
             ) : null}
           </View>
@@ -1244,6 +1322,7 @@ export default function HomeScreen() {
         update={update}
         onClose={() => setSettingsOpen(false)}
         estimateFor={estimateFor}
+        onReplay={playScene}
       />
     </View>
   );
@@ -1256,6 +1335,13 @@ const ARRIVE_NEAR_M = 40; // 버스 GPS가 내 정류장 이 안에 들어오면
 
 /** 버스 구분용 키 (노선 + 차량번호) */
 const STALE_MS = 60000; // 이보다 오래 새 정보를 못 받으면 빨간 글씨로 알려요
+
+/** 기록 재생 중인 시각: '11/24(월) 17:45:12' */
+function replayClockLabel(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()}(${'일월화수목금토'[d.getDay()]}) ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 
 function busKey(b) {
   return `${b.routeId ?? ''}|${b.vehicle || `t${Math.round(b.secs / 60)}`}`;
@@ -1443,7 +1529,7 @@ function Stats({ bus, walkSecs }) {
 const FIRST_BUS_TEXT = '내일 첫차 (출발지 기준)\n두정우남행 06:05 · 두정한성행 06:10';
 /** 다가오는 버스가 하나도 없을 때, 막차가 끝난 시간대(22:50~06:00)면 '운행 종료'로 봐요 */
 function isServiceOver(now) {
-  const d = new Date(now);
+  const d = new Date(now + replayOffsetMs(now)); // 기록 재생 중엔 기록 속 시각 기준
   const m = d.getHours() * 60 + d.getMinutes();
   return m >= 22 * 60 + 50 || m < 6 * 60;
 }
@@ -1479,6 +1565,7 @@ function HeroCard({ live, error, hero, next, guess, destTag, now, inClass, fromN
       <View style={styles.main}>
         <Text style={[styles.mainMsg, { color: C.red }]}>정보를 불러오지 못했어요</Text>
         <Text style={styles.mainSub}>{error}</Text>
+        <Text style={styles.mainSub}>{REFRESH_SEC}초마다 자동으로 다시 시도해요.</Text>
       </View>
     );
   }
@@ -1764,6 +1851,13 @@ const styles = StyleSheet.create({
   sentenceStrong: { color: C.text, fontWeight: '700' },
   dirOpt: { backgroundColor: C.card, borderWidth: 1.5, borderColor: C.line, borderRadius: 14, padding: 14 },
   pickNote: { fontSize: 12, color: C.sub, marginTop: 8 },
+  replayBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(247,147,30,0.14)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 10 },
+  replayTitle: { fontSize: 13, fontWeight: '700', color: C.blue },
+  replaySub: { fontSize: 12, lineHeight: 17, color: C.sub, marginTop: 2 },
+  replayStop: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: C.cardHigh },
+  replayStopText: { fontSize: 13, fontWeight: '600', color: C.text },
+  staleBanner: { backgroundColor: 'rgba(255,69,58,0.14)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 10 },
+  staleText: { fontSize: 12.5, lineHeight: 18, color: C.red },
   pickReset: { color: C.blue, fontWeight: '600' },
 
   // 작은 정보 칸 3개

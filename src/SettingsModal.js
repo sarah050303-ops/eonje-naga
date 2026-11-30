@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Modal, View, Pressable, ScrollView, StyleSheet, ActivityIndicator, Alert, Platform } from 'react-native';
+import { Modal, View, Pressable, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
+import { notice, permHelp } from './notice';
 import { Text, TextInput } from './AppText';
 import MiniSwitch from './MiniSwitch';
 import * as Location from 'expo-location';
 import TimetableSection from './TimetableSection';
 import WalkMeasure from './WalkMeasure';
+import WalkChecks from './WalkChecks';
 import { ensurePermission, supported as notifySupported } from './notify';
 import { isDemo } from './api';
+import { SCENES as REPLAY_SCENES } from './replay';
 import { getElevations } from './elevation';
 import { getWalkSpeedKmh, getStrideM, DEFAULT_STRIDE_M } from './walkSpeed';
 import {
@@ -49,7 +52,7 @@ function BuildingRow({ b, est, onChange, onCalibrate, open, onToggle, picker, st
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('위치 권한이 필요해요', '설정 앱에서 Expo Go의 위치 권한을 허용해 주세요.');
+        notice('위치 권한이 필요해요', `${permHelp('위치')}\n위치를 저장하지 않아도 지도에서 고른 건물 위치로 계산해요.`);
         return;
       }
       const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
@@ -62,7 +65,7 @@ function BuildingRow({ b, est, onChange, onCalibrate, open, onToggle, picker, st
       }
       onChange({ ...point, elev });
     } catch (e) {
-      Alert.alert('위치를 가져오지 못했어요', e.message);
+      notice('위치를 가져오지 못했어요', e.message);
     } finally {
       setLocating(false);
     }
@@ -141,7 +144,7 @@ function AutoWalk({ state, update }) {
     const granted = await requestStepPermission();
     setPerm(granted);
     if (!granted) {
-      Alert.alert('걸음 기록 권한이 필요해요', "설정 앱 → 개인정보 보호 → 동작 및 피트니스에서 Expo Go를 허용해 주세요.");
+      notice('걸음 기록 권한이 필요해요', "설정 앱 → 개인정보 보호 → 동작 및 피트니스에서 Expo Go를 허용해 주세요.");
     }
     return granted;
   };
@@ -197,7 +200,7 @@ function AutoWalk({ state, update }) {
 }
 
 // 내 정류장·비교 정류장은 홈 지도에서 정류장을 눌러 골라요 (비교 정류장은 자동)
-export default function SettingsModal({ visible, state, update, onClose, estimateFor }) {
+export default function SettingsModal({ visible, state, update, onClose, estimateFor, onReplay }) {
   const [picking, setPicking] = useState(null); // null | 'speed' | 'calib:<건물id>'
   const calibBuilding = picking?.startsWith('calib:') ? state.buildings.find((b) => `calib:${b.id}` === picking) : null;
   const [newName, setNewName] = useState('');
@@ -251,9 +254,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
     if (used.length) {
       const title = '시간표에서 쓰는 건물이에요';
       const msg = `${used.map((c) => c.name).join(', ')} 수업을 먼저 지워 주세요.`;
-      // 웹에선 RN Alert가 안 떠서 브라우저 알림창으로
-      if (Platform.OS === 'web') window.alert(`${title}\n${msg}`);
-      else Alert.alert(title, msg);
+      notice(title, msg);
       return;
     }
     if (editId === id) setEditId(null);
@@ -293,6 +294,22 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
             building={calibBuilding}
             stop={selStop}
             baseSecs={estimateFor(calibBuilding, selStop).baseSecs}
+            onResult={(actualSecs, auto) => {
+              // 걷는 시간 검증 기록: 앱 계산(보정 전 모델)과 그때 화면에 보이던 값(보정 포함)을 실제 시간과 같이 남겨요
+              const est = estimateFor(calibBuilding, selStop);
+              const rec = {
+                id: `w${Date.now()}`,
+                at: Date.now(),
+                building: calibBuilding.name,
+                stop: selStop.name,
+                predSecs: Number.isFinite(est.baseSecs) ? Math.round(est.baseSecs) : null,
+                shownSecs: Math.round(est.secs),
+                actualSecs: Math.round(actualSecs),
+                speedKmh: state.walkSpeedKmh,
+                auto,
+              };
+              update((prev) => ({ walkChecks: [...(prev.walkChecks ?? []), rec].slice(-50) }));
+            }}
             onCancel={() => setPicking(null)}
             onSaveRoute={(patch) => {
               // 실제로 걸어서 잰 보정은 그 정류장에만
@@ -350,7 +367,7 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
                   size="md"
                   on={state.notify.classReminder}
                   onValueChange={async (v) => {
-                    if (v && !(await ensurePermission())) return Alert.alert('알림 권한이 필요해요', '설정 앱에서 Expo Go 알림을 허용해 주세요.');
+                    if (v && !(await ensurePermission())) return notice('알림 권한이 필요해요', permHelp('알림'));
                     update({ notify: { ...state.notify, classReminder: v } });
                   }}
                 />
@@ -457,6 +474,31 @@ export default function SettingsModal({ visible, state, update, onClose, estimat
                 </Pressable>
               </View>
             </View>
+
+            {/* 12/1: 걷는 시간 검증 기록 — 걸어서 맞출 때마다 앱 계산 vs 실제 */}
+            <Text style={styles.section}>걷는 시간 검증 기록</Text>
+            <WalkChecks
+              checks={state.walkChecks}
+              onRemove={(id) => update((prev) => ({ walkChecks: (prev.walkChecks ?? []).filter((c) => c.id !== id) }))}
+            />
+
+            {/* 12/1: 기록 재생 —실제로 기록된 장면을 다시 틀어 만원 경고·정체 감지가 뜨는 화면을 보여줘요 */}
+            {!isDemo && onReplay && (
+              <>
+                <Text style={styles.section}>기록 재생</Text>
+                <View style={styles.card}>
+                  <Text style={styles.small}>
+                    실제로 기록해 둔 버스 위치와 도착 정보를 그 시각 그대로 다시 틀어요.{'\n'}만원 경고·정체 감지가 실제
+                    상황에서 어떻게 뜨는지 볼 수 있어요. 끝나면 실시간으로 돌아가요.
+                  </Text>
+                  {REPLAY_SCENES.map((s) => (
+                    <Pressable key={s.id} style={styles.btn} onPress={() => onReplay(s)}>
+                      <Text style={styles.btnText}>▶ {s.title}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
 
             {/* 11/28: '데이터(실시간 TAGO)' 칸 뺌 (사용자 요청). 중계 서버 주소가 빠진 데모 모드일 때만 경고 */}
             {isDemo && (

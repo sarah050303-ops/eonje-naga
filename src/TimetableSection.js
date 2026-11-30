@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { View, Pressable, ScrollView, Alert, StyleSheet } from 'react-native';
+import { View, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { notice } from './notice';
 import { Text, TextInput } from './AppText';
 import { DAYS, fmtHM } from './timetable';
 import { TimeField, TimeWheel, isWeb, snap } from './TimeField';
@@ -51,10 +52,10 @@ export default function TimetableSection({ classes, buildings, onChange }) {
   const add = () => {
     const s = start;
     const e = end;
-    if (!name.trim()) return Alert.alert('수업 이름을 입력해 주세요');
-    if (s == null || e == null) return Alert.alert('시작 시간과 종료 시간을 골라 주세요');
-    if (e <= s) return Alert.alert('끝나는 시간이 시작보다 늦어야 해요');
-    if (!buildings.some((b) => b.id === buildingId)) return Alert.alert('건물을 골라 주세요');
+    if (!name.trim()) return notice('수업 이름을 입력해 주세요');
+    if (s == null || e == null) return notice('시작 시간과 종료 시간을 골라 주세요');
+    if (e <= s) return notice('끝나는 시간이 시작보다 늦어야 해요');
+    if (!buildings.some((b) => b.id === buildingId)) return notice('건물을 골라 주세요');
     onChange([...classes, { id: `c${Date.now()}`, name: name.trim(), day, start: s, end: e, buildingId, floor }]);
     setName('');
     setStart(null);

@@ -1,6 +1,7 @@
 // 시간대 혼잡 예보: 교통카드 통계(campusCrowdStats.js)로 '이 시간대엔 단국대학교에서 사람이 많이 타서
 // 단국대입구에서는 버스가 그냥 지나칠 수 있다'를 미리 알려줘요.
 // 실시간 측정(crowd.js, 단국대학교 GPS 정차 시간)은 앱을 켜 둔 동안만 쌓이니까, 막 앱을 연 사람에게도 줄 수 있는 기본 안내예요.
+import { replayOffsetMs } from './replay';
 import { CAMPUS_CROWD_STATS } from './campusCrowdStats';
 
 export const ENTRANCE_STOP_ID = 'CAB285071397'; // 단국대입구 (TAGO)
@@ -21,7 +22,7 @@ const BUSY = 80;
  */
 export function crowdForecast(atMs, routeId, stopId) {
   if (stopId !== ENTRANCE_STOP_ID || !ROUTE_IDS.includes(routeId)) return null;
-  const d = new Date(atMs);
+  const d = new Date(atMs + replayOffsetMs()); // 기록 재생 중엔 기록 속 시각 기준
   if (d.getDay() === 0 || d.getDay() === 6) return null; // 통계는 평일만
   const h = CAMPUS_CROWD_STATS.hours.find((x) => x.hour === d.getHours());
   if (!h || h.cgstMax == null) return null;

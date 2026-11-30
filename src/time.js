@@ -1,4 +1,5 @@
 import { SEC_PER_STOP, TURN_SEC, ESTIMATE_LOW, ESTIMATE_HIGH, gpsSafeSec } from './config';
+import { replayOffsetMs } from './replay';
 
 /**
  * 도착정보 API 결과(가까운 1~2대)에 위치정보로 추정한 뒤차들을 이어 붙여
@@ -150,7 +151,8 @@ export function planFor(etaSecs, walkSecs, bufferSecs, earliestSecs = 0) {
 }
 
 export function clockAfter(secs, now = Date.now()) {
-  const d = new Date(now + secs * 1000);
+  // 기록 재생 중엔 기록 속 시각으로 보여줘요 (replay.js)
+  const d = new Date(now + secs * 1000 + replayOffsetMs(now));
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 

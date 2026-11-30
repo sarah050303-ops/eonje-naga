@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { View, Pressable, StyleSheet, Alert, Platform } from 'react-native';
+import { View, Pressable, StyleSheet, Platform } from 'react-native';
+import { notice, permHelp } from './notice';
 import { Text } from './AppText';
 import * as Location from 'expo-location';
 import { Pedometer } from 'expo-sensors';
@@ -45,7 +46,7 @@ const roundHalf = (v) => Math.round(v * 2) / 2;
  * mode 'route': 건물 출구 → 정류장을 실제로 걸어서 그 건물의 도보 시간을 맞춰요.
  *               정류장 20m 안에 들어오면 자동으로 끝나요.
  */
-export default function WalkMeasure({ mode, building, stop, baseSecs, savedStride, onSaveSpeed, onSaveRoute, onCancel }) {
+export default function WalkMeasure({ mode, building, stop, baseSecs, savedStride, onSaveSpeed, onSaveRoute, onResult, onCancel }) {
   const [status, setStatus] = useState('idle'); // idle | running | done
   const [now, setNow] = useState(Date.now());
   const [dist, setDist] = useState(0);
@@ -73,7 +74,8 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
     sub.current = null;
     stepSub.current?.remove();
     stepSub.current = null;
-    deactivateKeepAwake(KEEP_AWAKE_TAG);
+    // 웹에선 켜지기 전에 끄면 오류가 나요 (12/1 테스트에서 확인) → 무시
+    Promise.resolve().then(() => deactivateKeepAwake(KEEP_AWAKE_TAG)).catch(() => {});
   };
   useEffect(() => stopWatching, []);
 
@@ -97,13 +99,15 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
     return n;
   };
 
-  const finish = async () => {
+  const finish = async (how) => {
     if (!running.current) return; // 자동 도착 감지와 버튼이 겹쳐도 한 번만
     const endAt = Date.now();
     const secs = (endAt - startAt.current) / 1000;
     stopWatching();
     if (mode !== 'speed') {
       setResult({ secs });
+      // 12/1: 걷는 시간 검증 기록 — 저장 여부와 상관없이 잰 결과는 남겨요 (정류장 20m 안 자동 종료인지 버튼으로 끝냈는지도)
+      onResult?.(secs, how === 'auto');
       setStatus('done');
       return;
     }
@@ -116,7 +120,7 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
     const stepsOk = n >= MIN_STEPS;
 
     if (secs < MIN_SECS || (!gpsOk && !stepsOk)) {
-      Alert.alert(
+      notice(
         '조금 더 걸어 주세요',
         stepsOn
           ? `정확하게 재려면 ${MIN_SECS}초 이상, ${MIN_STEPS}걸음 이상 걸어야 해요.`
@@ -160,7 +164,7 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
     setStepsOn(pedo);
     if (perm !== 'granted') {
       if (mode === 'speed') {
-        if (!pedo) return Alert.alert('위치 권한이 필요해요', '설정 앱에서 Expo Go의 위치 권한을 허용해 주세요.');
+        if (!pedo) return notice('위치 권한이 필요해요', permHelp('위치'));
         setGpsNote('위치 권한이 없어서 걸음 수로만 재요.');
       } else {
         setGpsNote('위치 권한이 없어서 자동 도착 감지 없이 시간만 재요.');
@@ -219,7 +223,7 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
         }
         last.current = p;
         if (speed != null && speed >= 0.3) speeds.current.push(speed);
-        if (mode === 'route' && hasStop && distanceM(p, stop) <= 20) finish();
+        if (mode === 'route' && hasStop && distanceM(p, stop) <= 20) finish('auto');
       }
     );
     if (running.current) sub.current = subscription;
@@ -256,7 +260,7 @@ export default function WalkMeasure({ mode, building, stop, baseSecs, savedStrid
   return (
     <View style={styles.wrap}>
       <View style={styles.head}>
-        <Text style={styles.title}>{mode === 'speed' ? '걸음 속도 재기' : `${building.name} → 정류장`}</Text>
+        <Text style={styles.title}>{mode === 'speed' ? '걸음 속도 재기' : `${building.name} → ${stop?.name ?? '정류장'}`}</Text>
         <Pressable
           onPress={() => {
             stopWatching();

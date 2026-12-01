@@ -63,7 +63,7 @@ export const gpsSafeSec = (stopId, stopsAway) => {
 };
 export const TURN_SEC = 180; // 종점에서 반대 방향으로 돌아 나오기까지 쉬는 시간(추정)
 export const DETOUR_FACTOR = 1.3; // 직선거리 대비 실제 걷는 길 비율
-export const SEC_PER_FLOOR = 20; // 계단 한 층 내려가는 시간(복도 포함). 올라갈 땐 1.5배
+export const SEC_PER_FLOOR = 20; // 계단 한 층 내려가는 시간(가정, 복도 시간은 따로 넣지 않음). 올라갈 땐 1.5배
 
 // 혼잡 추정: 버스 GPS가 '앞 정류장(단국대학교)' 근처(DWELL_ZONE_M 안)에 머문 시간이 이보다 길면
 // 사람이 많이 탄 것으로 봐요.

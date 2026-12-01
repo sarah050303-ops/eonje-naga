@@ -429,9 +429,12 @@ export default function BusTrackModal({ visible, onClose, buses, initialKey, var
               </Text>
               <Text style={styles.where}>
                 {loc
-                  ? turnAt
-                    ? `지금 ${loc.stopName} 근처 · ${turnAt.name}에서 돌아 나와요`
-                    : `지금 ${loc.stopName} 근처`
+                  ? (() => {
+                      // 기록 재생 위치엔 정류장 이름이 없어서 노선 정류장 목록에서 순번으로 찾아요
+                      const near = loc.stopName ?? v?.stops.find((s) => s.ord === loc.ord)?.name;
+                      const here = near ? `지금 ${near} 근처` : '지금 지도에 보이는 곳';
+                      return turnAt ? `${here} · ${turnAt.name}에서 돌아 나와요` : here;
+                    })()
                   : '위치를 받으면 지도에 보여줄게요'}
               </Text>
             </>

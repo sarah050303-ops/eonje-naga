@@ -183,6 +183,8 @@ export default function HomeScreen() {
     if (sheetCtl.current.expanded && e.nativeEvent.contentOffset.y < -60) sheetCtl.current.snap?.(false);
   };
   const [variantsTry, setVariantsTry] = useState(0); // 노선/정류장 목록 다시 받기
+  // 12/1: 처음 열 때 인터넷이 끊겨 노선 목록부터 못 받으면, 불러오는 중만 돌지 않고 끊겼다고 알려요
+  const [routesFailed, setRoutesFailed] = useState(false);
   const [pick, setPick] = useState(null); // '다가오는 버스'에서 직접 고른 버스 { key, until }
   const [follow, setFollow] = useState(null); // 메인 카드에 떠 있던(탈 수 있던) 버스 key → 놓침이 돼도 도착할 때까지 유지
   const [toast, setToast] = useState(null); // 잠깐 떴다 사라지는 안내 { text, id }
@@ -330,6 +332,7 @@ export default function HomeScreen() {
         return next;
       });
       // 응답이 비어 왔으면 잠시 뒤 다시 받아와요 (예전엔 앱을 다시 열 때까지 그 방향이 사라졌어요)
+      setRoutesFailed(failed && !list.some((v) => v.stops.length));
       if (failed) retry = setTimeout(() => setVariantsTry((n) => n + 1), REFRESH_SEC * 1000);
     })();
     return () => {
@@ -1068,7 +1071,7 @@ export default function HomeScreen() {
                   </Text>
                 </View>
               )}
-              <HeroCard live={live} error={error} hero={hero} next={heroSide[0]} guess={hero.isAlt ? null : guess} destTag={destTag} now={now} inClass={earliest > 0} fromName={building?.name} passed={justPassed} />
+              <HeroCard live={live} error={error || (routesFailed && !variants.length ? '버스 노선 정보를 받지 못했어요. 인터넷 연결을 확인해 주세요.' : '')} hero={hero} next={heroSide[0]} guess={hero.isAlt ? null : guess} destTag={destTag} now={now} inClass={earliest > 0} fromName={building?.name} passed={justPassed} />
               {hero.picked && (
                 <Pressable onPress={() => setPick(null)} hitSlop={6}>
                   <Text style={styles.pickNote}>

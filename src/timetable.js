@@ -1,4 +1,5 @@
 // 시간표 도우미. day: 0=월 … 6=일
+import { replayOffsetMs } from './replay';
 export const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
 
 export function parseHM(text) {
@@ -25,7 +26,7 @@ const minutesOf = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 6
 
 /** 이 시각 기준 '진행 중'이거나 '방금 끝난(15분 이내)' 수업 */
 export function currentClass(classes, now = Date.now()) {
-  const d = new Date(now);
+  const d = new Date(now + replayOffsetMs(now)); // 기록 재생 중엔 기록 속 시각 기준
   const day = todayIndex(d);
   const m = minutesOf(d);
   const today = (classes ?? []).filter((c) => c.day === day);
@@ -38,7 +39,7 @@ export function currentClass(classes, now = Date.now()) {
 
 /** 오늘 남은 다음 수업 (표시용) */
 export function nextClassToday(classes, now = Date.now()) {
-  const d = new Date(now);
+  const d = new Date(now + replayOffsetMs(now));
   const day = todayIndex(d);
   const m = minutesOf(d);
   return (classes ?? []).filter((c) => c.day === day && c.start > m).sort((a, b) => a.start - b.start)[0] ?? null;

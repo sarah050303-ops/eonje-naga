@@ -214,7 +214,7 @@ export default function HomeScreen() {
   // ── 저장된 설정 불러오기 ──
   useEffect(() => {
     loadState().then((s) => {
-      // 웹 주소에 ?replay=crowd 처럼 붙이면 바로 그 장면을 틀어요
+      // 웹 주소에 ?replay=crowd 처럼 붙이면 바로 그 장면을 틀어요 (링크 하나로 장면을 바로 보여주려고)
       const urlScene = Platform.OS === 'web' ? REPLAY_SCENES.find((x) => x.id === new URLSearchParams(window.location.search).get('replay')) : null;
       if (urlScene && !isDemo) {
         s = { ...s, ...replayStopPatch(s, [], urlScene) };
@@ -481,7 +481,7 @@ export default function HomeScreen() {
     }
   }, [state?.route?.id, state?.stop?.id, state?.altStop?.id, variants]);
 
-  // ── 기록 재생 (replay.js) ──
+  // ── 기록 재생 (replay.js): 실제로 기록한 장면을 다시 틀기 ──
   // 재생을 켜거나 끄면 측정·직전 값을 비우고, 재생 시작 전 기록을 정차·정체 측정에 미리 넣은 뒤 바로 다시 불러와요
   const [replayTick, setReplayTick] = useState(0);
   useEffect(() => onReplayChange(() => setReplayTick((n) => n + 1)), []);
@@ -818,6 +818,7 @@ export default function HomeScreen() {
   const alarmItems = Object.keys(alarms).map((k) => {
     const b = upcoming.find((x) => busKey(x) === k);
     const expired = now > alarms[k].until || (b && (b.plan.status === 'miss' || b.plan.status === 'run'));
+    if (__DEV__ && expired) console.log('[알림] 정리(취소 예정):', k, now > alarms[k].until ? '기한 지남' : `버스 상태 ${b.plan.status}`);
     const leaveAt = b && b.plan.leaveSecs > 0 ? Math.round((now + b.plan.leaveSecs * 1000) / 1000) * 1000 : null;
     return { key: k, leaveAt, expired, body: b ? busLine(b, state.stop?.name, walkSecs) : '' };
   });

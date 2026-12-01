@@ -104,19 +104,35 @@ export async function cancelLeave() {
 const BUS_PREFIX = 'bus-';
 const busId = (key) => `${BUS_PREFIX}${key.replace(/[^\w-]/g, '_')}`;
 
+// 12/1: 알림이 안 왔다는 제보 → 개발 중(Expo Go)엔 예약·취소를 노트북 로그에 남겨 원인을 봐요
+const clock = (ms) => new Date(ms).toTimeString().slice(0, 8);
+const devLog = (...a) => {
+  if (__DEV__) console.log('[알림]', ...a);
+};
+async function logScheduled() {
+  if (!__DEV__) return;
+  const all = await Notifications.getAllScheduledNotificationsAsync();
+  devLog(`예약된 알림 ${all.length}개:`, all.map((n) => n.identifier).join(', ') || '없음');
+}
+
 export async function scheduleBusAlarm(key, secondsFromNow, title, body) {
   if (!supported) return;
   await Notifications.cancelScheduledNotificationAsync(busId(key));
-  if (secondsFromNow < 5) return;
-  if (!(await ensurePermission())) return;
+  if (secondsFromNow < 5) return devLog('예약 안 함: 나갈 시각까지', Math.round(secondsFromNow), '초');
+  const perm = await Notifications.getPermissionsAsync();
+  devLog('권한:', perm.status, '/ iOS:', perm.ios?.status);
+  if (!(await ensurePermission())) return devLog('예약 안 함: 알림 권한 없음');
   await Notifications.scheduleNotificationAsync({
     identifier: busId(key),
     content: { title, body },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.round(secondsFromNow) },
   });
+  devLog('예약함:', busId(key), '→', clock(Date.now() + secondsFromNow * 1000), `(${Math.round(secondsFromNow)}초 뒤)`, body);
+  await logScheduled();
 }
 
 export async function cancelBusAlarm(key) {
   if (!supported) return;
   await Notifications.cancelScheduledNotificationAsync(busId(key));
+  devLog('취소함:', busId(key));
 }

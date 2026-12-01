@@ -817,8 +817,11 @@ export default function HomeScreen() {
     `${ROUTE_NO}번${destTag(b) ? ` ${destTag(b)}` : ''} ${clockAfter(b.eta, now)} ${stopName} 도착 · 걸어서 ${walkLabel(walk)}`;
   const alarmItems = Object.keys(alarms).map((k) => {
     const b = upcoming.find((x) => busKey(x) === k);
-    const expired = now > alarms[k].until || (b && (b.plan.status === 'miss' || b.plan.status === 'run'));
-    if (__DEV__ && expired) console.log('[알림] 정리(취소 예정):', k, now > alarms[k].until ? '기한 지남' : `버스 상태 ${b.plan.status}`);
+    // 알림은 한 번만: 예약한 시각이 지나면(이미 울렸으면) 끝. 버스가 늦어져 나갈 시각이 다시 뒤로 밀려도 또 예약하지 않아요
+    const fired = alarms[k].at != null && now >= alarms[k].at + 2000;
+    const expired = fired || now > alarms[k].until || (b && (b.plan.status === 'miss' || b.plan.status === 'run'));
+    if (__DEV__ && expired)
+      console.log('[알림] 정리:', k, fired ? '이미 울림' : now > alarms[k].until ? '기한 지남' : `버스 상태 ${b.plan.status}`);
     const leaveAt = b && b.plan.leaveSecs > 0 ? Math.round((now + b.plan.leaveSecs * 1000) / 1000) * 1000 : null;
     return { key: k, leaveAt, expired, body: b ? busLine(b, state.stop?.name, walkSecs) : '' };
   });
@@ -827,6 +830,14 @@ export default function HomeScreen() {
       if (!prev.busAlarms?.[k]) return prev;
       const { [k]: _gone, ...rest } = prev.busAlarms;
       const next = { ...prev, busAlarms: rest };
+      saveState(next);
+      return next;
+    });
+  // 실제로 예약한 시각을 저장해 둬요 (앱을 닫았다 열어도 '이미 울렸는지' 알 수 있게)
+  const markAlarmAt = (k, at) =>
+    setState((prev) => {
+      if (!prev.busAlarms?.[k]) return prev;
+      const next = { ...prev, busAlarms: { ...prev.busAlarms, [k]: { ...prev.busAlarms[k], at } } };
       saveState(next);
       return next;
     });
@@ -1275,6 +1286,7 @@ export default function HomeScreen() {
           body={a.body}
           expired={a.expired}
           onExpire={removeAlarm}
+          onScheduled={markAlarmAt}
         />
       ))}
 
@@ -1436,21 +1448,26 @@ function EndedCard({ target, next, guess, destTag, stopName, missed, passed, now
  * 시계로 고른 버스 하나의 '지금 나가세요' 알림. 앱이 열려 있는 동안 버스 위치가 바뀌면 다시 예약해요.
  * 나갈 시각이 지나면 그대로 두고(이미 울렸거나 곧 울림), 버스를 놓치거나 기한이 지나면 정리해요.
  */
-function BusAlarmNotifier({ alarmKey, leaveAtMs, title, body, expired, onExpire }) {
+function BusAlarmNotifier({ alarmKey, leaveAtMs, title, body, expired, onExpire, onScheduled }) {
   const last = useRef(null);
   const expireRef = useRef(onExpire);
+  const scheduledRef = useRef(onScheduled);
   useEffect(() => {
     expireRef.current = onExpire;
+    scheduledRef.current = onScheduled;
   });
   useEffect(() => {
     if (expired) expireRef.current(alarmKey);
   }, [expired, alarmKey]);
   useEffect(() => {
-    if (!leaveAtMs) return;
+    if (!leaveAtMs || expired) return;
     if (last.current && Math.abs(last.current - leaveAtMs) < 20000) return; // 20초 이내 변화는 무시
+    // 예약한 시각이 이미 지났으면(울렸으면) 다시 예약하지 않아요 — 버스가 늦어질 때 같은 알림이 여러 번 오던 것
+    if (last.current && Date.now() >= last.current) return;
     last.current = leaveAtMs;
     scheduleBusAlarm(alarmKey, (leaveAtMs - Date.now()) / 1000, title, body).catch(() => {});
-  }, [alarmKey, leaveAtMs, title, body]);
+    scheduledRef.current(alarmKey, leaveAtMs);
+  }, [alarmKey, leaveAtMs, title, body, expired]);
   // 시계를 다시 눌러 끄거나 정리되면 예약도 취소 (앱을 닫는 건 해당 없음 — 예약은 폰에 남아요)
   useEffect(() => () => cancelBusAlarm(alarmKey).catch(() => {}), [alarmKey]);
   return null;
